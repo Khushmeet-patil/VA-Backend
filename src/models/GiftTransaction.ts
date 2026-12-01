@@ -11,6 +11,8 @@ export interface IGiftTransaction extends Document {
     commissionAmount: number; // Platform cut
     astrologerAmount: number; // Net amount for astrologer
     sessionId?: string;       // UUID string from ChatSession.sessionId (not a MongoDB ObjectId)
+    paymentId?: string;       // Razorpay payment ID, or `apple_<transactionId>` for iOS In-App Purchase
+    paymentProvider?: 'wallet' | 'razorpay' | 'apple';
     createdAt: Date;
 }
 
@@ -25,6 +27,10 @@ const GiftTransactionSchema: Schema = new Schema({
     commissionAmount: { type: Number, required: true },
     astrologerAmount: { type: Number, required: true },
     sessionId: { type: String },  // UUID string from ChatSession.sessionId
+    // Unique guard against crediting the same payment twice. Sparse so that
+    // wallet-funded gifts (no paymentId) do not conflict with each other.
+    paymentId: { type: String, sparse: true, unique: true },
+    paymentProvider: { type: String, enum: ['wallet', 'razorpay', 'apple'] },
 }, { timestamps: true });
 
 export default mongoose.model<IGiftTransaction>('GiftTransaction', GiftTransactionSchema);

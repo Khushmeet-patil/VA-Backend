@@ -101,12 +101,16 @@ export const checkUser = async (req: Request, res: Response) => {
     }
 };
 
+// Demo / App Review numbers: fixed OTP 1234 and no single-device lock
+// (App Review signs in on several devices at once).
+const TEST_LOGIN_NUMBERS = ['7990358824', '1234567890', '9374742346', '8957751054', '9999999999'];
+
 export const sendOtp = async (req: Request, res: Response) => {
     try {
         const { mobile, deviceId } = req.body;
 
         // Device-based login restriction: check before sending OTP
-        if (deviceId) {
+        if (deviceId && !TEST_LOGIN_NUMBERS.includes(mobile)) {
             const existingUser = await User.findOne({ mobile });
             if (existingUser && existingUser.activeDeviceId && existingUser.activeDeviceId !== deviceId) {
                 // MIGRATION LOGIC: Allow existing users to 'upgrade' to hardware IDs
@@ -128,7 +132,7 @@ export const sendOtp = async (req: Request, res: Response) => {
 
         let otp = generateOtp();
 
-        if (['7990358824', '1234567890', '9374742346', '8957751054', '9999999999'].includes(mobile)) {
+        if (TEST_LOGIN_NUMBERS.includes(mobile)) {
             otp = '1234';
         }
 
@@ -176,7 +180,7 @@ export const verifyOtp = async (req: Request, res: Response) => {
         }
 
         // Device-based login restriction
-        if (deviceId && user.activeDeviceId && user.activeDeviceId !== deviceId) {
+        if (deviceId && !TEST_LOGIN_NUMBERS.includes(mobile) && user.activeDeviceId && user.activeDeviceId !== deviceId) {
             // MIGRATION LOGIC: Allow migration during verification
             const isLegacyId = user.activeDeviceId.startsWith('dev_');
             const isNewIdPersistent = !deviceId.startsWith('dev_');
@@ -259,21 +263,31 @@ export const deleteUser = async (req: Request, res: Response) => {
 
         // Anonymize user data to allow re-registration with same number
         const timestamp = Date.now();
-        const originalMobile = user.mobile;
-
-        user.mobile = `deleted_${timestamp}_${originalMobile}`;
-        // user.name = 'Deleted User'; // Preserve name for admin records as per user request
-        user.profilePhoto = '';
-        user.fcmToken = '';
-        user.activeDeviceId = '';
-        user.otp = undefined;
-        user.otpExpires = undefined;
-        // We keep wallet balance and history for records, but they are now inaccessible
-        // as this user record is effectively orphaned from the original mobile number.
+        // Erase personal data as promised in the app privacy policy (section "Account deletion").
+        // The phone number is not kept; the placeholder only keeps `mobile` unique so the
+        // same number can register again as a brand-new account.
+        user.mobile = `deleted_${timestamp}_${user._id}`;
+        // Name is kept (with wallet/transaction history) for accounting and tax records,
+        // as disclosed in the privacy policy.
+        user.set({
+            email: undefined,
+            password: undefined,
+            gender: undefined,
+            dob: undefined, tob: undefined, pob: undefined,
+            day: undefined, month: undefined, year: undefined, hour: undefined, min: undefined,
+            lat: undefined, lon: undefined, timezone: undefined, tzone: undefined,
+            zodiacSign: undefined,
+            birthProfiles: [],
+            profilePhoto: '',
+            fcmToken: '',
+            activeDeviceId: '',
+            otp: undefined,
+            otpExpires: undefined,
+        });
 
         await user.save();
 
-        console.log(`[Auth] User ${userId} (formerly ${originalMobile}) deleted/anonymized.`);
+        console.log(`[Auth] User ${userId} deleted/anonymized (personal data erased).`);
 
         return res.status(200).json({ success: true, message: 'Account deleted successfully' });
     } catch (error) {

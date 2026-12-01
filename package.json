@@ -16,6 +16,7 @@
     "author": "",
     "license": "ISC",
     "dependencies": {
+        "@apple/app-store-server-library": "^3.1.0",
         "@aws-sdk/client-s3": "^3.721.0",
         "@socket.io/redis-adapter": "^8.3.0",
         "@types/bcryptjs": "^2.4.6",

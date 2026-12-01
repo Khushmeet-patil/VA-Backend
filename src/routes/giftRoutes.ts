@@ -4,6 +4,8 @@ import {
     sendGift,
     createGiftOrder,
     verifyGiftPayment,
+    createAppleGiftIntent,
+    verifyAppleGiftPurchase,
     getSentGifts,
     getReceivedGifts,
     adminGetGiftItems,
@@ -25,6 +27,8 @@ router.get('/items', getGiftItems);
 router.post('/send', authMiddleware, sendGift);
 router.post('/order', authMiddleware, createGiftOrder);
 router.post('/verify', authMiddleware, verifyGiftPayment);
+router.post('/apple/intent', authMiddleware, createAppleGiftIntent);
+router.post('/apple/verify', authMiddleware, verifyAppleGiftPurchase);
 router.get('/sent', authMiddleware, getSentGifts);
 
 // ── Astrologer panel ─────────────────────────────────
