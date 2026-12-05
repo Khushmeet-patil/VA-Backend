@@ -1,6 +1,4 @@
 import { Request, Response } from 'express';
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
 import KundliPdfRequest from '../models/KundliPdfRequest';
 import Transaction from '../models/Transaction';
 import User from '../models/User';
@@ -21,10 +19,8 @@ import mongoose from 'mongoose';
 import axios from 'axios';
 import FeatureUsage from '../models/FeatureUsage';
 
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID || '',
-    key_secret: process.env.RAZORPAY_KEY_SECRET || ''
-});
+// Live/test keys are picked per user (test accounts use Razorpay test mode).
+import { getRazorpay, getRazorpayKeys, getRazorpayModeForUser, verifyRazorpaySignature } from '../utils/razorpayClient';
 
 interface AuthRequest extends Request {
     userId?: string;
@@ -220,9 +216,12 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
         let orderAmount = Math.round(amount * 100);
         let currency = 'INR';
 
+        const mode = await getRazorpayModeForUser(userId);
+        const keys = getRazorpayKeys(mode);
+
         try {
-            if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-                const order = await razorpay.orders.create(options);
+            if (keys.keyId && keys.keySecret) {
+                const order = await getRazorpay(mode).orders.create(options);
                 orderId = order.id;
                 orderAmount = Number(order.amount);
                 currency = order.currency;
@@ -238,7 +237,7 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
             orderId,
             amount: orderAmount,
             currency,
-            key_id: process.env.RAZORPAY_KEY_ID || 'mock_key_id',
+            key_id: keys.keyId || 'mock_key_id',
             pdfRequestId: pdfRequest._id
         });
 
@@ -258,7 +257,8 @@ export const verifyPdfPayment = async (req: AuthRequest, res: Response) => {
 
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature, pdfRequestId } = req.body;
 
-        const isBypass = !process.env.RAZORPAY_KEY_SECRET;
+        const mode = await getRazorpayModeForUser(userId);
+        const isBypass = !getRazorpayKeys(mode).keySecret;
 
         if (!pdfRequestId) {
             return res.status(400).json({ success: false, message: 'Missing PDF request ID.' });
@@ -269,13 +269,7 @@ export const verifyPdfPayment = async (req: AuthRequest, res: Response) => {
                 return res.status(400).json({ success: false, message: 'Missing payment signature components.' });
             }
 
-            const body = razorpay_order_id + '|' + razorpay_payment_id;
-            const expectedSignature = crypto
-                .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-                .update(body.toString())
-                .digest('hex');
-
-            if (expectedSignature !== razorpay_signature) {
+            if (!verifyRazorpaySignature(mode, razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
                 return res.status(400).json({ success: false, message: 'Invalid payment signature' });
             }
         }

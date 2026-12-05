@@ -14,6 +14,7 @@ import { getSettingValue } from './systemSettingController';
 import notificationService from '../services/notificationService';
 import KundliPdfRequest from '../models/KundliPdfRequest';
 import { generateKundliPdf, sendPdfEmail, generateNumerologyPdf, sendNumerologyPdfEmail, generateMatchMakingPdf, sendMatchMakingPdfEmail } from '../services/pdfService';
+import { isTestMobile } from '../utils/testAccounts';
 
 // Admin Login (Email + Password)
 export const adminLogin = async (req: Request, res: Response) => {
@@ -101,16 +102,21 @@ export const checkUser = async (req: Request, res: Response) => {
     }
 };
 
-// Demo / App Review numbers: fixed OTP 1234 and no single-device lock
-// (App Review signs in on several devices at once).
-const TEST_LOGIN_NUMBERS = ['7990358824', '1234567890', '9374742346', '8957751054', '9999999999'];
+// Demo / App Review numbers (fixed OTP 1234, no single-device lock, Razorpay test mode)
+// live in utils/testAccounts.ts.
 
 export const sendOtp = async (req: Request, res: Response) => {
     try {
         const { mobile, deviceId } = req.body;
 
+        // Admin accounts can only sign in with email + password on the admin panel.
+        const adminAccount = await User.exists({ mobile, role: 'admin' });
+        if (adminAccount) {
+            return res.status(403).json({ success: false, message: 'This number cannot be used to sign in to the app.' });
+        }
+
         // Device-based login restriction: check before sending OTP
-        if (deviceId && !TEST_LOGIN_NUMBERS.includes(mobile)) {
+        if (deviceId && !isTestMobile(mobile)) {
             const existingUser = await User.findOne({ mobile });
             if (existingUser && existingUser.activeDeviceId && existingUser.activeDeviceId !== deviceId) {
                 // MIGRATION LOGIC: Allow existing users to 'upgrade' to hardware IDs
@@ -132,7 +138,7 @@ export const sendOtp = async (req: Request, res: Response) => {
 
         let otp = generateOtp();
 
-        if (TEST_LOGIN_NUMBERS.includes(mobile)) {
+        if (isTestMobile(mobile)) {
             otp = '1234';
         }
 
@@ -171,6 +177,10 @@ export const verifyOtp = async (req: Request, res: Response) => {
 
         const user = await User.findOne({ mobile });
 
+        if (user?.role === 'admin') {
+            return res.status(403).json({ success: false, message: 'This number cannot be used to sign in to the app.' });
+        }
+
         if (!user || !user.otp || user.otp !== otp) {
             return res.status(400).json({ success: false, message: 'Invalid OTP' });
         }
@@ -180,7 +190,7 @@ export const verifyOtp = async (req: Request, res: Response) => {
         }
 
         // Device-based login restriction
-        if (deviceId && !TEST_LOGIN_NUMBERS.includes(mobile) && user.activeDeviceId && user.activeDeviceId !== deviceId) {
+        if (deviceId && !isTestMobile(mobile) && user.activeDeviceId && user.activeDeviceId !== deviceId) {
             // MIGRATION LOGIC: Allow migration during verification
             const isLegacyId = user.activeDeviceId.startsWith('dev_');
             const isNewIdPersistent = !deviceId.startsWith('dev_');
@@ -743,13 +753,7 @@ export const processRecharge = async (req: Request, res: Response) => {
 // Razorpay Atomic Payment Flow
 // ==========================================
 
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
-
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID || '',
-    key_secret: process.env.RAZORPAY_KEY_SECRET || ''
-});
+import { getRazorpay, getRazorpayKeys, getRazorpayModeForUser, verifyRazorpaySignature, getWebhookMode } from '../utils/razorpayClient';
 
 // 1. Create Order
 export const createOrder = async (req: Request, res: Response) => {
@@ -783,14 +787,16 @@ export const createOrder = async (req: Request, res: Response) => {
             }
         };
 
-        const order = await razorpay.orders.create(options);
+        // Test accounts (App Review / demo) pay with Razorpay test keys
+        const mode = await getRazorpayModeForUser(userId);
+        const order = await getRazorpay(mode).orders.create(options);
 
         res.json({
             success: true,
             orderId: order.id,
             amount: order.amount,
             currency: order.currency,
-            key_id: process.env.RAZORPAY_KEY_ID
+            key_id: getRazorpayKeys(mode).keyId
         });
 
     } catch (error: any) {
@@ -812,14 +818,9 @@ export const verifyPayment = async (req: Request, res: Response) => {
             bonusAmount
         } = req.body;
 
-        // 1. Verify Signature
-        const body = razorpay_order_id + "|" + razorpay_payment_id;
-        const expectedSignature = crypto
-            .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-            .update(body.toString())
-            .digest('hex');
-
-        if (expectedSignature !== razorpay_signature) {
+        // 1. Verify Signature (with the same live/test keys the order was created with)
+        const mode = await getRazorpayModeForUser(userId);
+        if (!verifyRazorpaySignature(mode, razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
             return res.status(400).json({ success: false, message: 'Invalid payment signature' });
         }
 
@@ -888,14 +889,11 @@ export const razorpayWebhook = async (req: Request, res: Response) => {
             return res.status(400).json({ error: 'Missing signature' });
         }
 
-        // Verify Razorpay webhook signature (uses WEBHOOK_SECRET, not key_secret)
+        // Verify Razorpay webhook signature (uses WEBHOOK_SECRET, not key_secret).
+        // Accepts the live webhook secret, or the test-mode one for test-account payments.
         const rawBody: Buffer = req.body;
-        const expectedSig = crypto
-            .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET || '')
-            .update(rawBody)
-            .digest('hex');
-
-        if (expectedSig !== signature) {
+        const webhookMode = getWebhookMode(rawBody, signature);
+        if (!webhookMode) {
             console.warn('[Webhook] Invalid Razorpay signature');
             return res.status(400).json({ error: 'Invalid signature' });
         }
@@ -919,7 +917,7 @@ export const razorpayWebhook = async (req: Request, res: Response) => {
 
             if ((!notes.userId || !notes.baseAmount) && payment.order_id) {
                 try {
-                    const fetchedOrder: any = await razorpay.orders.fetch(payment.order_id);
+                    const fetchedOrder: any = await getRazorpay(webhookMode).orders.fetch(payment.order_id);
                     notes = fetchedOrder?.notes || notes;
                 } catch (fetchErr: any) {
                     console.warn('[Webhook] Failed to fetch order for notes:', fetchErr?.message);

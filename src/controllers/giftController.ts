@@ -8,15 +8,10 @@ import Astrologer from '../models/Astrologer';
 import Transaction from '../models/Transaction';
 import { AuthRequest } from '../middleware/auth';
 import { getSettingValue } from './systemSettingController';
-import Razorpay from 'razorpay';
 import crypto from 'crypto';
+import { getRazorpay, getRazorpayKeys, getRazorpayModeForUser, verifyRazorpaySignature } from '../utils/razorpayClient';
 import GiftPaymentIntent from '../models/GiftPaymentIntent';
 import { getIosProductId, verifySignedTransaction } from '../utils/appleIap';
-
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID || '',
-    key_secret: process.env.RAZORPAY_KEY_SECRET || ''
-});
 
 // Helper: get or create gift settings
 const getGiftSettings = async () => {
@@ -481,14 +476,16 @@ export const createGiftOrder = async (req: AuthRequest, res: Response) => {
             }
         };
 
-        const order = await razorpay.orders.create(options);
+        // Test accounts (App Review / demo) pay with Razorpay test keys
+        const mode = await getRazorpayModeForUser(userId);
+        const order = await getRazorpay(mode).orders.create(options);
 
         res.json({
             success: true,
             orderId: order.id,
             amount: order.amount,
             currency: order.currency,
-            key_id: process.env.RAZORPAY_KEY_ID
+            key_id: getRazorpayKeys(mode).keyId
         });
 
     } catch (error: any) {
@@ -646,14 +643,9 @@ export const verifyGiftPayment = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ success: false, message: 'All payment verification details are required' });
         }
 
-        // Verify Signature
-        const body = razorpay_order_id + "|" + razorpay_payment_id;
-        const expectedSignature = crypto
-            .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
-            .update(body.toString())
-            .digest('hex');
-
-        if (expectedSignature !== razorpay_signature) {
+        // Verify Signature (with the same live/test keys the order was created with)
+        const mode = await getRazorpayModeForUser(userId);
+        if (!verifyRazorpaySignature(mode, razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
             return res.status(400).json({ success: false, message: 'Invalid payment signature' });
         }
 

@@ -5,11 +5,10 @@ import SystemSetting from '../models/SystemSetting';
 import Notification from '../models/Notification';
 import User from '../models/User';
 import Transaction from '../models/Transaction';
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
 import notificationService from '../services/notificationService';
 import chatService from '../services/chatService';
 import { sendPersonalizedHoroscopeEmail } from '../services/pdfService';
+import { getRazorpay, getRazorpayKeys, getRazorpayModeForUser } from '../utils/razorpayClient';
 
 const DEFAULT_CONFIG = {
     timers: [
@@ -377,13 +376,13 @@ export const createBookingOrder = async (req: Request, res: Response) => {
         const totalAmountPaid = basePrice + gstAmount;
 
         // Create Razorpay Order
-        const razorpayKey = process.env.RAZORPAY_KEY_ID;
-        const razorpaySecret = process.env.RAZORPAY_KEY_SECRET;
+        // Test accounts (App Review / demo) pay with Razorpay test keys
+        const mode = await getRazorpayModeForUser((req as any).userId);
+        const { keyId: razorpayKey, keySecret: razorpaySecret } = getRazorpayKeys(mode);
 
         let razorpayOrderId = 'order_mock_' + Date.now();
         if (razorpayKey && razorpaySecret) {
-            const instance = new Razorpay({ key_id: razorpayKey, key_secret: razorpaySecret });
-            const order = await instance.orders.create({
+            const order = await getRazorpay(mode).orders.create({
                 amount: Math.round(totalAmountPaid * 100), // in paise
                 currency: 'INR',
                 receipt: 'receipt_pers_' + Date.now()
