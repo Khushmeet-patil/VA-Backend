@@ -42,6 +42,7 @@ export interface ICallSession extends Document {
     penaltyAmount?: number;             // Amount deducted if session was missed/timed out
     errorDescription?: string;         // Captures unexpected error details
     sessionType?: 'voice_call' | 'video_call';
+    selectedLanguage?: string;          // User selected language for the consultation
 }
 
 const CallSessionSchema: Schema = new Schema({
@@ -122,7 +123,8 @@ const CallSessionSchema: Schema = new Schema({
         enum: ['voice_call', 'video_call'],
         default: 'voice_call',
         index: true
-    }
+    },
+    selectedLanguage: { type: String }
 }, { timestamps: true });
 
 // Compound index for finding active sessions

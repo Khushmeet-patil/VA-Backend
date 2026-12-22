@@ -43,7 +43,8 @@ const maskSessionForAstrologer = (session: any) => {
 export const requestCall = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.userId;
-        const { astrologerId, intakeDetails, sessionType, initiatedFromLive } = req.body;
+        const { astrologerId, intakeDetails, sessionType, initiatedFromLive, selectedLanguage } = req.body;
+        const lang = selectedLanguage || (intakeDetails as any)?.selectedLanguage;
 
         if (!userId) {
             return res.status(401).json({ message: 'Authentication required' });
@@ -53,7 +54,7 @@ export const requestCall = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ message: 'astrologerId is required' });
         }
 
-        const session = await callService.createCallRequest(userId, astrologerId, intakeDetails, sessionType, initiatedFromLive);
+        const session = await callService.createCallRequest(userId, astrologerId, intakeDetails, sessionType, initiatedFromLive, lang);
 
         res.status(201).json({
             message: 'Call request sent',

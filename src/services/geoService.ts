@@ -65,7 +65,7 @@ export const getGeoDetailsGoogle = async (
 
         // Check cache prefix for autocomplete matches to cut API requests
         const cachedMatches = await GeoCache.find({ query: new RegExp('^' + escapeRegex(normalizedQuery)) }).limit(maxRows);
-        if (cachedMatches.length > 0) {
+        if (cachedMatches.length >= maxRows) {
             console.log(`[GeoService Google] Cache hit prefix for "${queryVal}": ${cachedMatches.length} matches`);
             return {
                 status: true,

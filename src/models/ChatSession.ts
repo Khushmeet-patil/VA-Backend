@@ -42,6 +42,7 @@ export interface IChatSession extends Document {
     penaltyAmount?: number;             // Amount deducted if session was missed/timed out
     errorDescription?: string;         // Captures unexpected error details
     sessionType?: 'chat' | 'voice_call' | 'video_call';
+    selectedLanguage?: string;          // User selected language for the consultation
 }
 
 const ChatSessionSchema: Schema = new Schema({
@@ -122,7 +123,8 @@ const ChatSessionSchema: Schema = new Schema({
         enum: ['chat', 'voice_call', 'video_call'],
         default: 'chat',
         index: true
-    }
+    },
+    selectedLanguage: { type: String }
 }, { timestamps: true });
 
 // Compound index for finding active sessions

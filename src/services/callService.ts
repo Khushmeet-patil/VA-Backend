@@ -47,7 +47,8 @@ class CallService {
         astrologerId: string,
         intakeDetails?: object,
         sessionType: 'voice_call' | 'video_call' = 'voice_call',
-        initiatedFromLive: boolean = false
+        initiatedFromLive: boolean = false,
+        selectedLanguage?: string
     ): Promise<ICallSession> {
         const user = await User.findById(userId);
         if (!user) {
@@ -190,6 +191,7 @@ class CallService {
             isIntroSession: isEligibleForIntroRate,
             sessionType,
             initiatedFromLive,
+            selectedLanguage: selectedLanguage || (intakeDetails as any)?.selectedLanguage || 'English',
         });
 
         await session.save();
@@ -226,6 +228,7 @@ class CallService {
                 freeTrialDurationSeconds: 0,
                 sessionType,
                 initiatedFromLive,
+                selectedLanguage: session.selectedLanguage,
             };
 
             // FCM wake-up
@@ -381,6 +384,7 @@ class CallService {
                 isFreeTrialSession: false,
                 freeTrialDurationSeconds: 0,
                 sessionType: session.sessionType,
+                selectedLanguage: session.selectedLanguage,
             };
 
             this.io.to(`user:${session.userId}`).emit('CHAT_STARTED', {

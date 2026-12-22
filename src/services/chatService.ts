@@ -91,7 +91,8 @@ class ChatService {
         astrologerId: string,
         intakeDetails?: object,
         sessionType: 'chat' | 'voice_call' | 'video_call' = 'chat',
-        initiatedFromLive: boolean = false
+        initiatedFromLive: boolean = false,
+        selectedLanguage?: string
     ): Promise<IChatSession> {
         // Validate user exists and has sufficient balance
         const user = await User.findById(userId);
@@ -224,6 +225,7 @@ class ChatService {
             isIntroSession: isEligibleForIntroRate,
             sessionType,
             initiatedFromLive,
+            selectedLanguage: selectedLanguage || (intakeDetails as any)?.selectedLanguage || 'English',
         });
 
         await session.save();
@@ -265,6 +267,7 @@ class ChatService {
                 freeTrialDurationSeconds: session.freeTrialDurationSeconds || 0,
                 sessionType,
                 initiatedFromLive,
+                selectedLanguage: session.selectedLanguage,
             };
 
             // FCM wake-up (best-effort, works even if app is killed/background)
