@@ -1,5 +1,28 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export interface IImmutableAstro {
+    zodiacSign?: string;
+    signLord?: string;
+    ascendant?: string;
+    ascendantLord?: string;
+    nakshatra?: string;
+    nakshatraPad?: number;
+    nakshatraLord?: string;
+    varna?: string;
+    vashya?: string;
+    yoni?: string;
+    gan?: string;
+    nadi?: string;
+    tatva?: string;
+    yunja?: string;
+    nameAlphabet?: string;
+    mulank?: number;
+    bhagyank?: number;
+    isManglik?: boolean;
+    hasKalsarpa?: boolean;
+    ayanamsa?: number;
+}
+
 // Birth profile interface for storing multiple profiles per user
 export interface IBirthProfile {
     _id?: mongoose.Types.ObjectId;
@@ -19,6 +42,8 @@ export interface IBirthProfile {
     tzone?: number;
     timezone?: string;
     sign?: string;
+    birthHash?: string;
+    immutableAstro?: IImmutableAstro;
     createdAt: Date;
 }
 
@@ -55,12 +80,40 @@ export interface IUser extends Document {
     fcmToken?: string;  // Firebase Cloud Messaging token
     fcmTokenUpdatedAt?: Date;  // When FCM token was last updated
     zodiacSign?: string; // User's preferred Zodiac Sign
+    birthHash?: string;
+    immutableAstro?: IImmutableAstro;
     activeDeviceId?: string;  // Device ID of the currently logged-in device
     facebookId?: string; // Facebook unique ID
     welcomeNotificationSent?: boolean; // True after user has been sent/scheduled welcome notification
     language?: 'en' | 'hi'; // User's selected language
     createdAt: Date;
 }
+
+const ImmutableAstroSchema: Schema = new Schema(
+    {
+        zodiacSign: { type: String },
+        signLord: { type: String },
+        ascendant: { type: String },
+        ascendantLord: { type: String },
+        nakshatra: { type: String },
+        nakshatraPad: { type: Number },
+        nakshatraLord: { type: String },
+        varna: { type: String },
+        vashya: { type: String },
+        yoni: { type: String },
+        gan: { type: String },
+        nadi: { type: String },
+        tatva: { type: String },
+        yunja: { type: String },
+        nameAlphabet: { type: String },
+        mulank: { type: Number },
+        bhagyank: { type: Number },
+        isManglik: { type: Boolean },
+        hasKalsarpa: { type: Boolean },
+        ayanamsa: { type: Number },
+    },
+    { _id: false }
+);
 
 const BirthProfileSchema: Schema = new Schema({
     name: { type: String, required: true },
@@ -78,6 +131,8 @@ const BirthProfileSchema: Schema = new Schema({
     timezone: { type: String },
     tzone: { type: Number },
     sign: { type: String },
+    birthHash: { type: String },
+    immutableAstro: { type: ImmutableAstroSchema },
     createdAt: { type: Date, default: Date.now }
 });
 
@@ -113,6 +168,8 @@ const UserSchema: Schema = new Schema({
     fcmToken: { type: String, index: true },  // Firebase Cloud Messaging token
     fcmTokenUpdatedAt: { type: Date },  // When FCM token was last updated
     zodiacSign: { type: String }, // User's preferred Zodiac Sign
+    birthHash: { type: String },
+    immutableAstro: { type: ImmutableAstroSchema },
     activeDeviceId: { type: String },  // Device ID of the currently logged-in device
     facebookId: { type: String, unique: true, sparse: true }, // Facebook unique ID
     welcomeNotificationSent: { type: Boolean, default: false }, // Tracks if greeting was sent

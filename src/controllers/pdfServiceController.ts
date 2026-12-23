@@ -12,7 +12,8 @@ import {
     generateGemstonePdf,
     sendGemstonePdfEmail,
     generateLifeForecastPdf,
-    sendLifeForecastPdfEmail
+    sendLifeForecastPdfEmail,
+    renderReportHtml
 } from '../services/pdfService';
 import { getSettingValue } from './systemSettingController';
 import mongoose from 'mongoose';
@@ -685,6 +686,51 @@ export const deletePdfOrder = async (req: AuthRequest, res: Response) => {
     } catch (error: any) {
         console.error('[PDF Service Controller] deletePdfOrder Error:', error);
         return res.status(500).json({ success: false, message: 'Failed to delete PDF order.', error: error.message });
+    }
+};
+
+// 8. View/Download DB-stored report text (on-the-fly HTML or Puppeteer PDF, zero R2 storage)
+export const viewReportFromDb = async (req: Request, res: Response) => {
+    try {
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).send('Invalid report ID');
+        }
+
+        const doc = await KundliPdfRequest.findById(id).select('reportContent name reportType language').lean();
+        if (!doc || !doc.reportContent) {
+            return res.status(404).send('Report not found or still being generated.');
+        }
+
+        const html = renderReportHtml(doc.reportContent, {
+            title: doc.reportContent.title,
+            name: doc.name,
+            language: doc.language,
+        });
+
+        if (req.query.format === 'pdf') {
+            const puppeteer = await import('puppeteer');
+            const browser = await puppeteer.default.launch({
+                headless: true,
+                args: ['--no-sandbox', '--disable-setuid-sandbox'],
+            });
+            try {
+                const page = await browser.newPage();
+                await page.setContent(html, { waitUntil: 'networkidle0' });
+                const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true });
+                res.setHeader('Content-Type', 'application/pdf');
+                res.setHeader('Content-Disposition', `attachment; filename="vedicastro-${doc.reportType || 'report'}.pdf"`);
+                return res.send(pdfBuffer);
+            } finally {
+                await browser.close();
+            }
+        }
+
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+    } catch (error: any) {
+        console.error('[PDF Service Controller] viewReportFromDb Error:', error);
+        return res.status(500).send('Failed to render report.');
     }
 };
 

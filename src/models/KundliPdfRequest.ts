@@ -19,6 +19,8 @@ export interface IKundliPdfRequest extends Document {
     email: string;
     amount: number;
     pdfUrl?: string;
+    /** Generated report structured text stored directly in MongoDB (no R2 upload) */
+    reportContent?: Record<string, any>;
     paymentId?: string;
     status: 'pending' | 'success' | 'failed';
     
@@ -69,6 +71,7 @@ const KundliPdfRequestSchema: Schema = new Schema({
     email: { type: String, required: true },
     amount: { type: Number, required: true },
     pdfUrl: { type: String },
+    reportContent: { type: Schema.Types.Mixed },
     paymentId: { type: String, sparse: true, unique: true },
     status: { type: String, enum: ['pending', 'success', 'failed'], default: 'pending' },
 

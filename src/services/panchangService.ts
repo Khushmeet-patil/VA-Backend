@@ -1,39 +1,31 @@
-import axios from 'axios';
-import { astrologyConfig } from '../config/astrology';
+import { computePanchang, BirthInput } from './vedicMathEngine';
 import { getLanguage } from '../utils/context';
-
-const getAuthHeader = () => {
-    const { userId, apiKey } = astrologyConfig;
-    if (!userId || !apiKey) {
-        console.warn('Astrology API credentials missing in config');
-    }
-    const token = Buffer.from(`${userId}:${apiKey}`).toString('base64');
-    return `Basic ${token}`;
-};
-
-const api = axios.create({
-    baseURL: astrologyConfig.baseUrl,
-});
-
-api.interceptors.request.use((config) => {
-    config.headers.Authorization = getAuthHeader();
-    config.headers['Accept-Language'] = getLanguage();
-    return config;
-});
+import {
+    buildCacheKey,
+    getOrComputeCached,
+    getSecondsUntilMidnightIST,
+    getTodayIST,
+} from './astroCacheService';
 
 /**
- * Fetch advanced panchang details from Astrology API
- * @param input Birth details (day, month, year, hour, min, lat, lon, tzone)
+ * Panchang service powered by local Vedic math with midnight-IST shared cache.
+ * Coordinates are rounded to 0.1 deg (~11km) so users in the same city share
+ * a single cached Panchang entry for the day.
  */
-export const getAdvancedPanchang = async (input: any) => {
-    try {
-        console.log('[PanchangService] Astrology API /advanced_panchang input:', JSON.stringify(input));
-        const response = await api.post('/advanced_panchang', input);
-        return response.data;
-    } catch (error: any) {
-        console.error('Astrology API AdvancedPanchang Error:', error.response?.data || error.message);
-        throw error;
-    }
+export const getAdvancedPanchang = async (input: BirthInput) => {
+    const lang = getLanguage();
+    const dateKey =
+        input.year && input.month && input.day
+            ? `${input.year}-${String(input.month).padStart(2, '0')}-${String(input.day).padStart(2, '0')}`
+            : getTodayIST();
+    const roundedLat = Number(input.lat ?? 28.6).toFixed(1);
+    const roundedLon = Number(input.lon ?? 77.2).toFixed(1);
+    const scope = `panchang:${dateKey}:${roundedLat}:${roundedLon}`;
+    const cacheKey = buildCacheKey('advanced_panchang', scope, lang);
+
+    return getOrComputeCached(cacheKey, getSecondsUntilMidnightIST(), async () => {
+        return computePanchang(input);
+    });
 };
 
 export default {

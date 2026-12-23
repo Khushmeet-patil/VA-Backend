@@ -3,6 +3,7 @@ import User from '../models/User';
 import geoService from '../services/geoService';
 import astrologyService from '../services/astrologyService';
 import mongoose from 'mongoose';
+import astroCacheService from '../services/astroCacheService';
 
 /**
  * Profile Controller
@@ -187,10 +188,10 @@ export const createProfile = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // Fetch Astro Sign if lat/lon/day/month/year/hour/min available
+        // Compute Tier-1 immutable astro facts permanently on profile creation
         if (newProfile.lat && newProfile.lon && newProfile.day && newProfile.month && newProfile.year) {
             try {
-                const astroData = await astrologyService.getAstroDetails({
+                const birthInput = {
                     day: newProfile.day,
                     month: newProfile.month,
                     year: newProfile.year,
@@ -199,13 +200,14 @@ export const createProfile = async (req: AuthRequest, res: Response) => {
                     lat: newProfile.lat,
                     lon: newProfile.lon,
                     tzone: newProfile.tzone || 5.5,
-                });
-
-                if (astroData && astroData.sign) {
-                    newProfile.sign = astroData.sign;
+                };
+                newProfile.birthHash = astroCacheService.buildBirthHash(birthInput);
+                newProfile.immutableAstro = astrologyService.getImmutableAstro(birthInput);
+                if (newProfile.immutableAstro?.zodiacSign) {
+                    newProfile.sign = newProfile.immutableAstro.zodiacSign;
                 }
             } catch (error) {
-                console.error('[ProfileController] Failed to fetch astro sign:', error);
+                console.error('[ProfileController] Failed to compute immutable astro facts:', error);
             }
         }
 
@@ -370,12 +372,11 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         if (timezone !== undefined) profile.timezone = timezone;
         if (tzone !== undefined) profile.tzone = tzone;
 
-        // If birth details changed, re-fetch sign
+        // If birth details changed, recompute Tier-1 immutable astro facts using O(1) birthHash check
         if (dateOfBirth || timeOfBirth || placeOfBirth || lat !== undefined || lon !== undefined) {
             try {
-                // Use updated values from the profile object we just modified
                 if (profile.lat && profile.lon && profile.day && profile.month && profile.year) {
-                    const astroData = await astrologyService.getAstroDetails({
+                    const birthInput = {
                         day: profile.day,
                         month: profile.month,
                         year: profile.year,
@@ -384,14 +385,18 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
                         lat: profile.lat,
                         lon: profile.lon,
                         tzone: profile.tzone || 5.5,
-                    });
-
-                    if (astroData && astroData.sign) {
-                        profile.sign = astroData.sign;
+                    };
+                    const nextHash = astroCacheService.buildBirthHash(birthInput);
+                    if (nextHash !== profile.birthHash || !profile.immutableAstro) {
+                        profile.birthHash = nextHash;
+                        profile.immutableAstro = astrologyService.getImmutableAstro(birthInput);
+                        if (profile.immutableAstro?.zodiacSign) {
+                            profile.sign = profile.immutableAstro.zodiacSign;
+                        }
                     }
                 }
             } catch (error) {
-                console.error('[ProfileController] Failed to update astro sign:', error);
+                console.error('[ProfileController] Failed to update immutable astro facts:', error);
             }
         }
 

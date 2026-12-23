@@ -1,49 +1,14 @@
 import axios from 'axios';
-import { astrologyConfig } from '../config/astrology';
 import GeoCache from '../models/GeoCache';
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
 
 // ==========================================
-// LEGACY ASTROLOGY API RESOLVER (OLD APK)
+// LEGACY ROUTE REDIRECT (Uses Google Places — Astrology API fully removed)
 // ==========================================
 
-const getAuthHeader = () => {
-    const { userId, apiKey } = astrologyConfig;
-    if (!userId || !apiKey) {
-        console.warn('Astrology API credentials missing in config');
-    }
-    const token = Buffer.from(`${userId}:${apiKey}`).toString('base64');
-    return `Basic ${token}`;
-};
-
-const astrologyApi = axios.create({
-    baseURL: astrologyConfig.baseUrl,
-});
-
-astrologyApi.interceptors.request.use((config) => {
-    config.headers.Authorization = getAuthHeader();
-    return config;
-});
-
 export const getGeoDetails = async (place: string, maxRows: number = 6): Promise<{ status: boolean; data: any[] | null }> => {
-    try {
-        const response = await astrologyApi.post('/geo_details', {
-            place,
-            maxRows: maxRows
-        });
-
-        if (response.data && response.data.geonames) {
-            return {
-                status: true,
-                data: response.data.geonames
-            };
-        }
-        return { status: false, data: [] };
-    } catch (error: any) {
-        console.error('[GeoService Astrology] API Geo Error:', error.response?.data || error.message);
-        return { status: false, data: [] };
-    }
+    return getGeoDetailsGoogle(place, maxRows);
 };
 
 

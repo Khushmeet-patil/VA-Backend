@@ -401,7 +401,8 @@ export const updateProfile = async (req: Request, res: Response) => {
 
             if (finalLat && finalLon && finalDay && finalMonth && finalYear) {
                 try {
-                    const astroData = await astrologyService.getAstroDetails({
+                    const { buildBirthHash } = await import('../services/astroCacheService');
+                    const birthInput = {
                         day: finalDay,
                         month: finalMonth,
                         year: finalYear,
@@ -410,13 +411,20 @@ export const updateProfile = async (req: Request, res: Response) => {
                         lat: finalLat,
                         lon: finalLon,
                         tzone: finalTzone,
-                    });
+                    };
+                    const nextHash = buildBirthHash(birthInput);
 
-                    if (astroData && astroData.sign) {
-                        updateData.zodiacSign = astroData.sign;
+                    // O(1) dirty check: only recompute Tier-1 immutable facts if birth details changed
+                    if (nextHash !== existingUser.birthHash || !existingUser.immutableAstro) {
+                        const immutable = astrologyService.getImmutableAstro(birthInput);
+                        updateData.birthHash = nextHash;
+                        updateData.immutableAstro = immutable;
+                        if (immutable.zodiacSign) {
+                            updateData.zodiacSign = immutable.zodiacSign;
+                        }
                     }
                 } catch (error) {
-                    console.error('[AuthController] Failed to fetch zodiac sign:', error);
+                    console.error('[AuthController] Failed to compute immutable astro facts:', error);
                 }
             }
         }
