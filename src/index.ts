@@ -47,6 +47,7 @@ import { contextStorage } from './utils/context';
 const storeApp = require('./store/app');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { connectStoreDB } = require('./store/config/db');
+import { seedReportCatalogIfEmpty } from './scripts/seedReportProducts';
 
 console.log('All modules loaded successfully');
 
@@ -218,6 +219,16 @@ httpServer.listen(Number(port), '0.0.0.0', () => {
             console.log('Database connected successfully');
             // Initialize scheduled notifications after DB is connected
             scheduledNotificationService.initialize();
+            // Seed initial 25-report catalog if collection is empty
+            seedReportCatalogIfEmpty()
+                .then((res) => {
+                    if (res.seeded) {
+                        console.log('[ReportCatalog] Initialized 25-report catalog:', res);
+                    }
+                })
+                .catch((err: any) => {
+                    console.error('[ReportCatalog] Auto-seed failed:', err?.message);
+                });
             // Connect Store DB (separate Atlas cluster)
             connectStoreDB().then(() => {
                 console.log('[Store] DB ready');

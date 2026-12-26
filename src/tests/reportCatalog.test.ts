@@ -4,8 +4,10 @@ import ReportProduct from '../models/ReportProduct';
 import { createReportCatalogHandlers, ReportCatalogModelLike } from '../controllers/reportCatalogController';
 import {
     seedReportProducts,
+    seedReportCatalogIfEmpty,
     ReportProductSeedInput,
     BulkWriteModelLike,
+    SeedIfEmptyModelLike,
 } from '../scripts/seedReportProducts';
 
 const makeMockRes = () => {
@@ -26,7 +28,7 @@ const makeMockRes = () => {
 const createInMemoryCatalog = (initial: any[] = []) => {
     const docs = initial.map((d) => ({ ...d }));
 
-    const model: ReportCatalogModelLike & BulkWriteModelLike = {
+    const model: ReportCatalogModelLike & SeedIfEmptyModelLike = {
         find(filter) {
             const matched = docs.filter((doc) =>
                 Object.entries(filter).every(([k, v]) => doc[k] === v)
@@ -57,6 +59,9 @@ const createInMemoryCatalog = (initial: any[] = []) => {
                     return found;
                 },
             };
+        },
+        async countDocuments() {
+            return docs.length;
         },
         async bulkWrite(operations) {
             let upsertedCount = 0;
@@ -228,4 +233,17 @@ test('ReportProduct Mongoose schema validates pricePaise, page range, and formTy
 
     const badForm = new ReportProduct({ ...sampleItems[0], formType: 'invalid' as any });
     assert.ok(badForm.validateSync()?.errors?.formType);
+});
+
+test('seedReportCatalogIfEmpty seeds only when collection is empty', async () => {
+    const { docs, model } = createInMemoryCatalog();
+
+    const first = await seedReportCatalogIfEmpty(sampleItems, model);
+    assert.equal(first.seeded, true);
+    assert.equal(docs.length, 3);
+
+    const second = await seedReportCatalogIfEmpty(sampleItems, model);
+    assert.equal(second.seeded, false);
+    assert.equal(second.existingCount, 3);
+    assert.equal(docs.length, 3);
 });

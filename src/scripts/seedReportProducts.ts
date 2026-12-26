@@ -3,6 +3,7 @@ import path from 'path';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import ReportProduct, { ReportFormType } from '../models/ReportProduct';
+import defaultReportCatalog from './data/reportCatalog.json';
 
 dotenv.config();
 
@@ -110,6 +111,26 @@ export const seedReportProducts = async (
         modifiedCount: result.modifiedCount ?? 0,
         matchedCount: result.matchedCount ?? 0,
     };
+};
+
+export interface SeedIfEmptyModelLike extends BulkWriteModelLike {
+    countDocuments: () => Promise<number>;
+}
+
+/**
+ * Seeds the default 25-report catalog only when the collection is empty.
+ * Safe to call on server startup without overwriting existing/edited items.
+ */
+export const seedReportCatalogIfEmpty = async (
+    items: ReportProductSeedInput[] = defaultReportCatalog as ReportProductSeedInput[],
+    model: SeedIfEmptyModelLike = ReportProduct
+) => {
+    const existingCount = await model.countDocuments();
+    if (existingCount > 0) {
+        return { seeded: false, existingCount };
+    }
+    const summary = await seedReportProducts(items, model);
+    return { seeded: true, existingCount: 0, ...summary };
 };
 
 const DEFAULT_CATALOG_PATH = path.resolve(__dirname, 'data', 'reportCatalog.json');
