@@ -10,7 +10,10 @@ import UserToAstrologerNotificationLog from '../models/UserToAstrologerNotificat
 import SystemSetting from '../models/SystemSetting';
 import { getIOInstance } from '../services/scheduler';
 import { notificationService } from '../services/notificationService';
+import redisClient from '../config/redis';
 import mongoose from 'mongoose';
+
+const isRedisReady = () => Boolean(redisClient && redisClient.status === 'ready');
 
 // Apply for Astrologer (User or Guest)
 export const applyForAstrologer = async (req: Request, res: Response) => {
@@ -171,9 +174,21 @@ export const getApprovedAstrologers = async (req: Request, res: Response) => {
 
         // Extract search, specialty, and sortBy from query
         const { search, specialty, sortBy, excludeIds } = req.query;
-        const page = parseInt(req.query.page as string) || 1;
-        const limit = parseInt(req.query.limit as string) || 10;
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 10));
         const skip = (page - 1) * limit;
+
+        // Safe Redis cache for deterministic public list queries (skip for random/personalized free-chat)
+        const canCache = !isFreeChatUser && sortBy !== 'random';
+        const cacheKey = `cache:astrologers:p${page}:l${limit}:s${search || ''}:sp${specialty || ''}:so${sortBy || ''}:ex${Array.isArray(excludeIds) ? excludeIds.join(',') : (excludeIds || '')}`;
+        if (canCache && isRedisReady()) {
+            try {
+                const cached = await redisClient.get(cacheKey);
+                if (cached) {
+                    return res.json(JSON.parse(cached));
+                }
+            } catch { /* fall through to DB */ }
+        }
 
         // Convert excludeIds to array of ObjectIds
         let excludeIdsArray: any[] = [];
@@ -352,21 +367,28 @@ export const getApprovedAstrologers = async (req: Request, res: Response) => {
 
         const total = await Astrologer.countDocuments(query);
 
-        // Prevent caching of this response
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-        res.set('Pragma', 'no-cache');
-        res.set('Expires', '0');
-
-        res.json({
+        const payload = {
             success: true,
             data: astrologers,
             pagination: {
                 page,
                 limit,
                 total,
-                hasMore: total > astrologers.length
+                totalPages: Math.ceil(total / limit),
+                hasMore: skip + astrologers.length < total
             }
-        });
+        };
+
+        if (canCache && isRedisReady()) {
+            redisClient.set(cacheKey, JSON.stringify(payload), 'EX', 30).catch(() => {});
+        }
+
+        // Prevent stale browser/proxy caching while serving fresh Redis-cached data
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.set('Pragma', 'no-cache');
+        res.set('Expires', '0');
+
+        res.json(payload);
     } catch (error: any) {
         console.error('Get astrologers error:', error);
         res.status(500).json({ message: 'Server error', error: error.message });
@@ -376,6 +398,16 @@ export const getApprovedAstrologers = async (req: Request, res: Response) => {
 // Get all astrologers - for Home Screen "All Astrologers"
 export const getTaggedAstrologers = async (req: Request, res: Response) => {
     try {
+        const cacheKey = 'cache:astrologers:tagged';
+        if (isRedisReady()) {
+            try {
+                const cached = await redisClient.get(cacheKey);
+                if (cached) {
+                    return res.json(JSON.parse(cached));
+                }
+            } catch { /* fall through to DB */ }
+        }
+
         const query: any = {
             status: 'approved',
             isBlocked: { $ne: true },
@@ -388,15 +420,20 @@ export const getTaggedAstrologers = async (req: Request, res: Response) => {
             .sort({ isOnline: -1, rating: -1 })
             .lean();
 
-        // Prevent caching - tagged astrologers change when admin assigns/updates tags or astrologers go online/offline
+        const payload = {
+            success: true,
+            data: astrologers
+        };
+
+        if (isRedisReady()) {
+            redisClient.set(cacheKey, JSON.stringify(payload), 'EX', 30).catch(() => {});
+        }
+
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.set('Pragma', 'no-cache');
         res.set('Expires', '0');
 
-        res.json({
-            success: true,
-            data: astrologers
-        });
+        res.json(payload);
     } catch (error: any) {
         console.error('Get tagged astrologers error:', error);
         res.status(500).json({ message: 'Server error', error: error.message });
@@ -970,14 +1007,28 @@ export const notifyAstrologerOnline = async (req: Request, res: Response) => {
 // Get all skills (Public)
 export const getAllSkills = async (req: Request, res: Response) => {
     try {
-        const skills = await Skill.find().sort({ name: 1 });
+        const cacheKey = 'cache:skills:all';
+        if (isRedisReady()) {
+            try {
+                const cached = await redisClient.get(cacheKey);
+                if (cached) {
+                    return res.json(JSON.parse(cached));
+                }
+            } catch { /* fall through to DB */ }
+        }
 
-        // Prevent caching of this response
+        const skills = await Skill.find().sort({ name: 1 }).lean();
+        const payload = { success: true, data: skills };
+
+        if (isRedisReady()) {
+            redisClient.set(cacheKey, JSON.stringify(payload), 'EX', 300).catch(() => {});
+        }
+
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.set('Pragma', 'no-cache');
         res.set('Expires', '0');
 
-        res.json({ success: true, data: skills });
+        res.json(payload);
     } catch (error: any) {
         console.error('Get all skills error:', error);
         res.status(500).json({ success: false, message: 'Server error', error: error.message });

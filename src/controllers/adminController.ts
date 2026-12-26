@@ -23,6 +23,9 @@ import scheduledNotificationService from '../services/scheduledNotificationServi
 import ChatMessage from '../models/ChatMessage';
 import DeletionRequest from '../models/DeletionRequest';
 import FeatureUsage from '../models/FeatureUsage';
+import redisClient from '../config/redis';
+
+const isRedisReady = () => Boolean(redisClient && redisClient.status === 'ready');
 
 // 1. Dashboard Stats
 export const getDashboardStats = async (req: Request, res: Response) => {
@@ -1985,14 +1988,28 @@ export const getBanners = async (req: Request, res: Response) => {
 // Get active banners (App API)
 export const getActiveBanners = async (req: Request, res: Response) => {
     try {
-        const banners = await Banner.find({ isActive: true, source: 'MAIN' }).sort({ createdAt: -1 });
+        const cacheKey = 'cache:banners:active';
+        if (isRedisReady()) {
+            try {
+                const cached = await redisClient.get(cacheKey);
+                if (cached) {
+                    return res.status(200).json(JSON.parse(cached));
+                }
+            } catch { /* fall through to DB */ }
+        }
+
+        const banners = await Banner.find({ isActive: true, source: 'MAIN' }).sort({ createdAt: -1 }).lean();
+        const payload = { success: true, data: banners };
+
+        if (isRedisReady()) {
+            redisClient.set(cacheKey, JSON.stringify(payload), 'EX', 60).catch(() => {});
+        }
         
-        // Prevent caching for real-time banners
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.set('Pragma', 'no-cache');
         res.set('Expires', '0');
 
-        res.status(200).json({ success: true, data: banners });
+        res.status(200).json(payload);
     } catch (error) {
         res.status(500).json({ success: false, message: 'Server Error', error });
     }
