@@ -3426,12 +3426,12 @@ export const updateStartPopup = async (req: Request, res: Response) => {
         }
 
         const updateData: any = {
-            navigationType,
-            navigationValue,
-            isActive: isActive !== undefined ? isActive : true,
-            showOnStart: showOnStart !== undefined ? showOnStart : false,
+            navigationType: navigationType !== undefined ? navigationType : popup.navigationType,
+            navigationValue: navigationValue !== undefined ? navigationValue : popup.navigationValue,
+            isActive: isActive !== undefined ? isActive : popup.isActive,
+            showOnStart: showOnStart !== undefined ? showOnStart : popup.showOnStart,
             showOnScreens: showOnScreens !== undefined ? showOnScreens : popup.showOnScreens,
-            dailyLimit: dailyLimit !== undefined ? dailyLimit : 1
+            dailyLimit: dailyLimit !== undefined ? dailyLimit : popup.dailyLimit
         };
 
         if (targetApp) {
