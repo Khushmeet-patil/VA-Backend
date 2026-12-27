@@ -31,6 +31,7 @@ router.post('/sub-yogini-dasha', authMiddleware, kundliController.getSubYoginiDa
 
 // Reports
 router.post('/general-ascendant-report', authMiddleware, kundliController.getGeneralAscendantReport);
+router.post('/general-house-reports', authMiddleware, kundliController.getAllGeneralHouseReports);
 router.post('/general-house-report/:planetName', authMiddleware, kundliController.getGeneralHouseReport);
 router.post('/rudraksha-suggestion', authMiddleware, kundliController.getRudrakshaSuggestion);
 router.post('/gem-suggestion', authMiddleware, kundliController.getGemSuggestion);

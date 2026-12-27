@@ -6,6 +6,8 @@ import {
     getOrComputeCached,
     getSecondsUntilMidnightIST,
     getTodayIST,
+    readCacheOnly,
+    writeCacheOnly,
 } from './astroCacheService';
 import {
     BirthInput,
@@ -33,6 +35,7 @@ import {
 } from './vedicMathEngine';
 import { renderNorthIndianChartSvg } from './svgChartRenderer';
 import {
+    generateAllHouseReportsAI,
     generateAscendantReportAI,
     generateGemSuggestionAI,
     generateHouseReportAI,
@@ -234,6 +237,60 @@ export const getGeneralHouseReport = async (input: any, planetName: string) => {
     });
 };
 
+const CORE_PLANETS = ['sun', 'moon', 'mars', 'mercury', 'jupiter', 'venus', 'saturn', 'rahu', 'ketu'] as const;
+
+/**
+ * Batch all 9 planetary house reports into at most ONE Gemini call.
+ * Checks each planet's shared 30-day cache entry first, fetches only misses
+ * in a single batched prompt, and writes each result back individually so
+ * future users & single-planet endpoints hit cache with 0 Gemini calls.
+ */
+export const getAllGeneralHouseReports = async (input: any): Promise<Record<string, string>> => {
+    const b = normalizeInput(input);
+    const lang = getLanguage();
+    const { planets } = computePlanets(b);
+    const result: Record<string, string> = {};
+    const missing: Array<{ key: string; cacheKey: string; planet: string; house: number; sign: string }> = [];
+
+    await Promise.all(
+        CORE_PLANETS.map(async (pKey) => {
+            const target = planets.find((p) => p.name.toLowerCase() === pKey);
+            if (!target) return;
+            const scope = `house:${target.name.toLowerCase()}:${target.house}:${target.sign.toLowerCase()}`;
+            const cacheKey = buildCacheKey('general_house_report', scope, lang);
+            const cached = await readCacheOnly<{ planet?: string; house_report?: string }>(cacheKey);
+            if (cached?.house_report) {
+                result[pKey] = cached.house_report;
+            } else {
+                missing.push({ key: pKey, cacheKey, planet: target.name, house: target.house, sign: target.sign });
+            }
+        })
+    );
+
+    if (missing.length > 0) {
+        const batch = await generateAllHouseReportsAI(
+            missing.map((m) => ({ planet: m.planet, house: m.house, sign: m.sign })),
+            lang
+        );
+
+        await Promise.all(
+            missing.map(async (m) => {
+                const text = batch?.[m.key] || '';
+                if (text) {
+                    result[m.key] = text;
+                    await writeCacheOnly(
+                        m.cacheKey,
+                        { planet: m.planet, house_report: text },
+                        ASTRO_CACHE_TTL.STATIC_RULE_30D
+                    ).catch(() => {});
+                }
+            })
+        );
+    }
+
+    return result;
+};
+
 export const getRudrakshaSuggestion = async (input: any) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
@@ -336,6 +393,7 @@ export default {
     getSubYoginiDasha,
     getGeneralAscendantReport,
     getGeneralHouseReport,
+    getAllGeneralHouseReports,
     getRudrakshaSuggestion,
     getGemSuggestion,
     getKalsarpaDetails,

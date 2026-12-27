@@ -1,10 +1,12 @@
 import User from '../models/User';
+import { geminiConfig } from '../config/gemini';
 import { generateGeminiJson, sanitizePromptValue } from './geminiClient';
 import {
     buildCacheKey,
-    getOrComputeCached,
     getSecondsUntilMidnightIST,
     getTodayIST,
+    readCacheOnly,
+    writeCacheBoth,
 } from './astroCacheService';
 
 export interface DailyInsights {
@@ -17,7 +19,10 @@ export interface DailyInsights {
     luckyNumber: number;
     overallRating: number;
     thoughtOfTheDay: string;
+    source?: 'gemini' | 'fallback';
 }
+
+const inFlightInsights = new Map<string, Promise<DailyInsights>>();
 
 const FALLBACK_COLORS = [
     { name: 'Gold', hex: '#C9A24B' },
@@ -56,6 +61,7 @@ const buildFallbackInsights = (dateStr: string, seedSource: string): DailyInsigh
         luckyNumber: (hash % 9) + 1,
         overallRating: 3 + (hash % 3),
         thoughtOfTheDay: FALLBACK_THOUGHTS[dayIndex],
+        source: 'fallback',
     };
 };
 
@@ -66,9 +72,9 @@ const normalizeHex = (raw: unknown, fallbackHex: string): string => {
 };
 
 /**
- * Returns per-user daily insights (lucky color, auspicious time, lucky number,
- * overall day rating 1-5, and thought of the day) generated via Gemini at most
- * once per IST day per user and cached in Redis/MongoDB until midnight IST.
+ * Returns per-user daily insights generated via Gemini AT MOST ONCE per IST day
+ * per user and stored durably in BOTH Redis and MongoDB (AstroCache) until midnight IST.
+ * Fallbacks are NEVER cached so failed Gemini calls don't stick for the whole day.
  */
 export const getDailyInsightsForUser = async (
     userId: string,
@@ -79,7 +85,19 @@ export const getDailyInsightsForUser = async (
     const cacheKey = buildCacheKey('daily_insights', `user_${userId}`, safeLang, todayIST);
     const ttlSeconds = getSecondsUntilMidnightIST();
 
-    return getOrComputeCached<DailyInsights>(cacheKey, ttlSeconds, async () => {
+    // 1. Read from Redis primary / MongoDB durable fallback (accept only real Gemini entries)
+    const cached = await readCacheOnly<DailyInsights>(cacheKey);
+    if (cached && cached.source === 'gemini' && cached.date === todayIST) {
+        return cached;
+    }
+
+    // 2. Single-flight deduplication: concurrent requests for the same user share 1 Gemini call
+    const existing = inFlightInsights.get(cacheKey);
+    if (existing) {
+        return existing;
+    }
+
+    const promise = (async (): Promise<DailyInsights> => {
         const fallback = buildFallbackInsights(todayIST, `${userId}:${todayIST}`);
 
         try {
@@ -90,13 +108,7 @@ export const getDailyInsightsForUser = async (
 
             const zodiac = sanitizePromptValue((user as any)?.zodiacSign || 'General Vedic', 40);
             const dob = sanitizePromptValue((user as any)?.dob || '', 24);
-            const langNote = safeLang === 'hi' ? 'Respond in simple Hindi.' : 'Respond in concise English.';
-
-            const prompt = [
-                `Date: ${todayIST}. Zodiac: ${zodiac}${dob ? `. DOB: ${dob}` : ''}. ${langNote}`,
-                'Return ONLY valid JSON with keys:',
-                '{"colorName":"string (1-2 words)","colorHex":"#RRGGBB","peakTime":"string (e.g. 5 PM – 7 PM)","luckyNumber":number(1-99),"overallRating":number(1-5 integer),"thoughtOfTheDay":"string (max 10 words, inspiring)"}',
-            ].join('\n');
+            const langNote = safeLang === 'hi' ? 'Hindi (Devanagari)' : 'English';
 
             const raw = await generateGeminiJson<{
                 colorName?: string;
@@ -106,11 +118,23 @@ export const getDailyInsightsForUser = async (
                 overallRating?: number;
                 thoughtOfTheDay?: string;
             }>({
-                prompt,
-                systemInstruction: 'You are a Vedic astrology daily insights generator. Output strict minimal JSON only.',
-                temperature: 0.45,
-                maxOutputTokens: 160,
+                model: geminiConfig.liteModel,
+                systemInstruction: 'Vedic astrology daily insights. Return concise accurate JSON only.',
+                prompt: `Lang: ${langNote}. Date: ${todayIST}. MoonSign: ${zodiac}${dob ? `. DOB: ${dob}` : ''}. Provide lucky color (name 1-2 words + hex), auspicious peakTime (e.g. 5 PM – 7 PM), luckyNumber (1-99), overallRating (1-5), thoughtOfTheDay (max 10 words).`,
+                maxOutputTokens: 140,
                 disableThinking: true,
+                responseSchema: {
+                    type: 'OBJECT',
+                    properties: {
+                        colorName: { type: 'STRING' },
+                        colorHex: { type: 'STRING' },
+                        peakTime: { type: 'STRING' },
+                        luckyNumber: { type: 'INTEGER' },
+                        overallRating: { type: 'INTEGER' },
+                        thoughtOfTheDay: { type: 'STRING' },
+                    },
+                    required: ['colorName', 'colorHex', 'peakTime', 'luckyNumber', 'overallRating', 'thoughtOfTheDay'],
+                },
             });
 
             const colorName = sanitizePromptValue(raw?.colorName, 24) || fallback.luckyColor.name;
@@ -122,17 +146,27 @@ export const getDailyInsightsForUser = async (
             const overallRating = Number.isFinite(rating) ? Math.min(5, Math.max(1, Math.round(rating))) : fallback.overallRating;
             const thoughtOfTheDay = sanitizePromptValue(raw?.thoughtOfTheDay, 90) || fallback.thoughtOfTheDay;
 
-            return {
+            const result: DailyInsights = {
                 date: todayIST,
                 luckyColor: { name: colorName, hex: colorHex },
                 peakTime,
                 luckyNumber,
                 overallRating,
                 thoughtOfTheDay,
+                source: 'gemini',
             };
+
+            // Store ONLY real Gemini results in BOTH Redis + MongoDB until midnight IST
+            await writeCacheBoth(cacheKey, result, ttlSeconds).catch(() => {});
+            return result;
         } catch (err: any) {
-            console.warn('[DailyInsights] Gemini fallback used:', err?.message || err);
+            console.warn('[DailyInsights] Gemini error (fallback NOT cached):', err?.message || err);
             return fallback;
+        } finally {
+            inFlightInsights.delete(cacheKey);
         }
-    });
+    })();
+
+    inFlightInsights.set(cacheKey, promise);
+    return promise;
 };

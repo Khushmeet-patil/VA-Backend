@@ -66,6 +66,31 @@ export const generateHouseReportAI = (planet: string, house: number, sign: strin
     });
 };
 
+export const generateAllHouseReportsAI = (
+    placements: Array<{ planet: string; house: number; sign: string }>,
+    lang: string
+) => {
+    const list = placements
+        .map((p) => `${sanitizePromptValue(p.planet)}:H${p.house}:${sanitizePromptValue(p.sign)}`)
+        .join(', ');
+    const keys = placements.map((p) => p.planet.toLowerCase());
+    const properties: Record<string, any> = {};
+    for (const k of keys) {
+        properties[k] = strProp;
+    }
+    return generateGeminiJson<Record<string, string>>({
+        systemInstruction: SYSTEM_ASTRO,
+        model: geminiConfig.defaultModel,
+        maxOutputTokens: Math.min(1800, placements.length * 170 + 120),
+        responseSchema: {
+            type: 'OBJECT',
+            properties,
+            required: keys,
+        },
+        prompt: `Lang: ${langLabel(lang)}. For each placement (${list}), write a concise 2-3 sentence Vedic interpretation covering positive effects, challenges, and practical guidance. Keys are lowercase planet names.`,
+    });
+};
+
 export const generateRudrakshaAI = (moonSign: string, nakshatra: string, ascendant: string, lang: string) =>
     generateGeminiJson({
         systemInstruction: SYSTEM_ASTRO,

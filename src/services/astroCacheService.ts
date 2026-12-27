@@ -211,6 +211,37 @@ export const invalidateCacheKey = async (key: string): Promise<void> => {
     await AstroCache.deleteOne({ key }).catch(() => {});
 };
 
+/**
+ * Persist value to BOTH Redis (fast 1-5ms read) AND MongoDB TTL collection (durable across Redis restarts).
+ */
+export const writeCacheBoth = async (key: string, value: any, ttlSeconds: number): Promise<void> => {
+    const safeTtl = Math.max(ASTRO_CACHE_TTL.MIN_DAILY_TTL, Math.floor(ttlSeconds));
+    const expireAt = new Date(Date.now() + safeTtl * 1000);
+
+    const tasks: Array<Promise<any>> = [
+        AstroCache.updateOne(
+            { key },
+            { $set: { value, expireAt } },
+            { upsert: true }
+        ).catch((err: any) => {
+            console.warn('[AstroCache] MongoDB durable SET failed:', err.message);
+        }),
+    ];
+
+    if (isRedisReady()) {
+        tasks.push(
+            redisClient.set(key, JSON.stringify(value), 'EX', safeTtl).catch((err: any) => {
+                console.warn('[AstroCache] Redis SET failed:', err.message);
+            })
+        );
+    }
+
+    await Promise.all(tasks);
+};
+
+export const readCacheOnly = readCache;
+export const writeCacheOnly = writeCache;
+
 export default {
     buildBirthHash,
     hashParams,
@@ -219,4 +250,7 @@ export default {
     buildCacheKey,
     getOrComputeCached,
     invalidateCacheKey,
+    readCacheOnly,
+    writeCacheOnly,
+    writeCacheBoth,
 };

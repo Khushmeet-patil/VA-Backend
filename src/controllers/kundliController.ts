@@ -248,6 +248,17 @@ export const getGeneralHouseReport = async (req: AuthRequest, res: Response) => 
     }
 };
 
+export const getAllGeneralHouseReports = async (req: AuthRequest, res: Response) => {
+    try {
+        console.log('[KundliController] Received batch GeneralHouseReports request:', JSON.stringify(req.body));
+        const data = await kundliService.getAllGeneralHouseReports(req.body);
+        return res.json({ success: true, data });
+    } catch (error: any) {
+        console.error('[KundliController] GeneralHouseReports Batch Error:', error);
+        return res.status(500).json({ success: false, message: error.message || 'Failed to fetch planetary house reports' });
+    }
+};
+
 
 export const getRudrakshaSuggestion = async (req: AuthRequest, res: Response) => {
     try {
@@ -395,6 +406,7 @@ export default {
     getSubYoginiDasha,
     getGeneralAscendantReport,
     getGeneralHouseReport,
+    getAllGeneralHouseReports,
     getRudrakshaSuggestion,
     getGemSuggestion,
     getKalsarpaDetails,
