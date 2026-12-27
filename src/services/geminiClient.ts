@@ -7,7 +7,9 @@ export interface GeminiJsonOptions {
     model?: string;
     temperature?: number;
     maxOutputTokens?: number;
-    /** Disable thinking tokens for fast (1-2s) & cheap responses on Flash 2.5 models */
+    /** Optional Gemini JSON schema to guarantee exact keys/types and reduce prompt tokens */
+    responseSchema?: Record<string, any>;
+    /** Disable/minimize thinking tokens for fast (~1s) & cheap responses */
     disableThinking?: boolean;
 }
 
@@ -72,41 +74,58 @@ export const generateGeminiJson = async <T = any>(options: GeminiJsonOptions): P
         throw new Error('GEMINI_API_KEY is not configured in environment variables');
     }
 
-    const model = options.model || geminiConfig.defaultModel;
+    let activeModel = options.model || geminiConfig.defaultModel;
     const disableThinking = options.disableThinking !== false;
 
-    const generationConfig: Record<string, any> = {
-        responseMimeType: 'application/json',
-        temperature: options.temperature ?? 0.3,
-    };
-
-    if (options.maxOutputTokens) {
-        generationConfig.maxOutputTokens = options.maxOutputTokens;
-    }
-
-    // Disabling thinking tokens on 2.5 Flash slashes latency to ~0.8-1.8s and cuts token cost
-    if (disableThinking && model.includes('2.5')) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
-
-    const payload: Record<string, any> = {
-        contents: [{ role: 'user', parts: [{ text: options.prompt }] }],
-        generationConfig,
-    };
-
-    if (options.systemInstruction) {
-        payload.systemInstruction = {
-            parts: [{ text: options.systemInstruction }],
+    const buildPayload = (model: string): Record<string, any> => {
+        const generationConfig: Record<string, any> = {
+            responseMimeType: 'application/json',
         };
-    }
+
+        // Gemini 3.5+ ignores custom temperature; only send it for older models
+        if (!model.includes('3.')) {
+            generationConfig.temperature = options.temperature ?? 0.3;
+        }
+
+        if (options.responseSchema) {
+            generationConfig.responseSchema = options.responseSchema;
+        }
+
+        if (options.maxOutputTokens) {
+            generationConfig.maxOutputTokens = options.maxOutputTokens;
+        }
+
+        // Minimize thinking tokens for low latency (~1s) and low cost
+        if (disableThinking) {
+            if (model.includes('3.')) {
+                generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+            } else if (model.includes('2.5')) {
+                generationConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
+        }
+
+        const payload: Record<string, any> = {
+            contents: [{ role: 'user', parts: [{ text: options.prompt }] }],
+            generationConfig,
+        };
+
+        if (options.systemInstruction) {
+            payload.systemInstruction = {
+                parts: [{ text: options.systemInstruction }],
+            };
+        }
+
+        return payload;
+    };
 
     const client = getClient();
-    const url = `/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    let triedFallback = false;
 
     let lastError: any;
     for (let attempt = 0; attempt <= geminiConfig.maxRetries; attempt++) {
+        const url = `/models/${activeModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
         try {
-            const response = await client.post(url, payload);
+            const response = await client.post(url, buildPayload(activeModel));
             const candidate = response.data?.candidates?.[0];
             const text = candidate?.content?.parts?.map((p: any) => p.text || '').join('') || '';
 
@@ -117,7 +136,7 @@ export const generateGeminiJson = async <T = any>(options: GeminiJsonOptions): P
             const usage = response.data?.usageMetadata;
             if (usage) {
                 console.log(
-                    `[Gemini] model=${model} in=${usage.promptTokenCount ?? 0} out=${usage.candidatesTokenCount ?? 0}`
+                    `[Gemini] model=${activeModel} in=${usage.promptTokenCount ?? 0} out=${usage.candidatesTokenCount ?? 0}`
                 );
             }
 
@@ -127,6 +146,15 @@ export const generateGeminiJson = async <T = any>(options: GeminiJsonOptions): P
             const status = err?.response?.status;
             const msg = err?.response?.data?.error?.message || err.message;
 
+            // Automatic one-time fallback if a model override returns 404
+            if (status === 404 && !triedFallback && activeModel !== geminiConfig.defaultModel) {
+                triedFallback = true;
+                console.warn(`[Gemini] Model ${activeModel} returned 404; falling back to ${geminiConfig.defaultModel}`);
+                activeModel = geminiConfig.defaultModel;
+                attempt--;
+                continue;
+            }
+
             if (attempt < geminiConfig.maxRetries && isRetryableStatus(status)) {
                 const backoffMs = 400 * Math.pow(2, attempt);
                 console.warn(`[Gemini] Transient error (${status}), retrying in ${backoffMs}ms: ${msg}`);
@@ -134,7 +162,7 @@ export const generateGeminiJson = async <T = any>(options: GeminiJsonOptions): P
                 continue;
             }
 
-            console.error(`[Gemini] Request failed (model=${model}, status=${status}):`, msg);
+            console.error(`[Gemini] Request failed (model=${activeModel}, status=${status}):`, msg);
             throw new Error(`Gemini AI request failed: ${msg}`);
         }
     }

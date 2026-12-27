@@ -205,15 +205,18 @@ export const getNumeroTable = async (input: any) => {
 };
 
 // =========================================================================
-// TIER 2 (48-Hour Cached) — Gemini AI Reports & Remedies (fed exact math!)
+// TIER 2 (30-Day Shared Rule Cache) — Gemini AI Reports & Remedies
+// Keyed by exact astronomical inputs (NOT birthHash!) so all users with the
+// same ascendant / moon sign / placement share 1 cached AI response.
 // =========================================================================
 
 export const getGeneralAscendantReport = async (input: any) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
-    const key = buildCacheKey('general_asc_report', buildBirthHash(b), lang);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        const astro = computeAstroDetails(b);
+    const astro = computeAstroDetails(b);
+    const scope = `asc:${astro.ascendant.toLowerCase()}:${astro.sign.toLowerCase()}`;
+    const key = buildCacheKey('general_asc_report', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
         return generateAscendantReportAI(astro.ascendant, astro.ascendant_lord, astro.sign, lang);
     });
 };
@@ -222,10 +225,11 @@ export const getGeneralHouseReport = async (input: any, planetName: string) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
     const pName = planetName.toLowerCase();
-    const key = buildCacheKey('general_house_report', buildBirthHash(b), lang, pName);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        const { planets } = computePlanets(b);
-        const target = planets.find((p) => p.name.toLowerCase() === pName) || planets[0];
+    const { planets } = computePlanets(b);
+    const target = planets.find((p) => p.name.toLowerCase() === pName) || planets[0];
+    const scope = `house:${target.name.toLowerCase()}:${target.house}:${target.sign.toLowerCase()}`;
+    const key = buildCacheKey('general_house_report', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
         return generateHouseReportAI(target.name, target.house, target.sign, lang);
     });
 };
@@ -233,9 +237,10 @@ export const getGeneralHouseReport = async (input: any, planetName: string) => {
 export const getRudrakshaSuggestion = async (input: any) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
-    const key = buildCacheKey('rudraksha_suggestion', buildBirthHash(b), lang);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        const astro = computeAstroDetails(b);
+    const astro = computeAstroDetails(b);
+    const scope = `rudra:${astro.sign.toLowerCase()}:${astro.Naksahtra.toLowerCase()}:${astro.ascendant.toLowerCase()}`;
+    const key = buildCacheKey('rudraksha_suggestion', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
         return generateRudrakshaAI(astro.sign, astro.Naksahtra, astro.ascendant, lang);
     });
 };
@@ -243,9 +248,10 @@ export const getRudrakshaSuggestion = async (input: any) => {
 export const getGemSuggestion = async (input: any) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
-    const key = buildCacheKey('gem_suggestion', buildBirthHash(b), lang);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        const astro = computeAstroDetails(b);
+    const astro = computeAstroDetails(b);
+    const scope = `gem:${astro.ascendant.toLowerCase()}:${astro.sign.toLowerCase()}`;
+    const key = buildCacheKey('gem_suggestion', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
         return generateGemSuggestionAI(astro.ascendant, astro.ascendant_lord, astro.sign, lang);
     });
 };
@@ -254,10 +260,11 @@ export const getLalKitabRemedies = async (input: any, planetName: string) => {
     const b = normalizeInput(input);
     const lang = getLanguage();
     const pName = planetName.toLowerCase();
-    const key = buildCacheKey('lalkitab_remedies', buildBirthHash(b), lang, pName);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        const { planets } = computePlanets(b);
-        const target = planets.find((p) => p.name.toLowerCase() === pName) || planets[0];
+    const { planets } = computePlanets(b);
+    const target = planets.find((p) => p.name.toLowerCase() === pName) || planets[0];
+    const scope = `lalkitab:${target.name.toLowerCase()}:${target.house}:${target.sign.toLowerCase()}`;
+    const key = buildCacheKey('lalkitab_remedies', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
         return generateLalKitabRemediesAI(target.name, target.house, target.sign, lang);
     });
 };
@@ -287,9 +294,10 @@ export const getSunSignPrediction = async (zodiacName: string, type: 'daily' | '
     const sign = zodiacName.toLowerCase();
     const today = getTodayIST();
     const targetDate = type === 'previous' ? shiftDateIST(today, -1) : type === 'next' ? shiftDateIST(today, 1) : today;
+    // Key strictly by sign + calendar date (no `type`) so yesterday/today/tomorrow share one entry across days (up to 3x fewer tokens!)
     const scope = `sign:${sign}:${targetDate}`;
-    const key = buildCacheKey('sun_sign_prediction', scope, lang, type);
-    return getOrComputeCached(key, getSecondsUntilMidnightIST(), async () => {
+    const key = buildCacheKey('sun_sign_prediction', scope, lang);
+    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
         return generateSunSignPredictionAI(zodiacName, type, targetDate, lang);
     });
 };
