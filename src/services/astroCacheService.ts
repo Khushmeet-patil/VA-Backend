@@ -102,7 +102,10 @@ export const buildCacheKey = (
 const isRedisReady = (): boolean => redisClient && redisClient.status === 'ready';
 
 /**
- * Read from Redis primary, falling back to MongoDB TTL collection on Redis error/disconnect.
+ * True 2-tier cache read:
+ * 1. Primary: Redis (1-5ms)
+ * 2. Fallback: MongoDB TTL collection (runs on Redis disconnect, error, OR miss)
+ *    and asynchronously backfills Redis with remaining TTL.
  */
 const readCache = async <T>(key: string): Promise<T | null> => {
     // 1. Primary: Redis (1-5ms)
@@ -110,20 +113,33 @@ const readCache = async <T>(key: string): Promise<T | null> => {
         try {
             const raw = await redisClient.get(key);
             if (raw !== null) {
+                console.log(`[AstroCache] HIT redis key=${key}`);
                 return JSON.parse(raw) as T;
             }
-            return null;
         } catch (err: any) {
             console.warn('[AstroCache] Redis GET failed, trying MongoDB fallback:', err.message);
         }
     }
 
-    // 2. Fallback: MongoDB TTL collection (survives Redis restarts)
+    // 2. Durable tier: MongoDB TTL collection (survives Redis restarts / evictions / flushes)
     try {
         const doc = await AstroCache.findOne({ key, expireAt: { $gt: new Date() } })
-            .select('value')
+            .select('value expireAt')
             .lean();
-        return doc ? (doc.value as T) : null;
+        if (doc) {
+            console.log(`[AstroCache] HIT mongo key=${key}`);
+            // Asynchronously backfill Redis with remaining TTL so next read is instant
+            if (isRedisReady() && doc.expireAt) {
+                const remainingSec = Math.floor((new Date(doc.expireAt).getTime() - Date.now()) / 1000);
+                if (remainingSec > 0) {
+                    redisClient
+                        .set(key, JSON.stringify(doc.value), 'EX', remainingSec)
+                        .catch(() => {});
+                }
+            }
+            return doc.value as T;
+        }
+        return null;
     } catch (err: any) {
         console.warn('[AstroCache] MongoDB GET fallback failed:', err.message);
         return null;
@@ -163,13 +179,15 @@ const writeCache = async (key: string, value: any, ttlSeconds: number): Promise<
 
 /**
  * Cache-aside helper with single-flight coalescing.
- * Pass `bypassCache: true` to force a fresh generation and refresh the cache.
+ * - Pass `bypassCache: true` to force a fresh generation and refresh the cache.
+ * - Pass `durable: true` to persist to BOTH Redis AND MongoDB TTL collection
+ *   (recommended for AI/Gemini responses so Redis restarts never cause re-generation).
  */
 export const getOrComputeCached = async <T>(
     key: string,
     ttlSeconds: number,
     computeFn: () => Promise<T>,
-    options?: { bypassCache?: boolean }
+    options?: { bypassCache?: boolean; durable?: boolean }
 ): Promise<T> => {
     if (!options?.bypassCache) {
         const cached = await readCache<T>(key);
@@ -184,12 +202,15 @@ export const getOrComputeCached = async <T>(
         return existing as Promise<T>;
     }
 
+    console.log(`[AstroCache] MISS key=${key} -> computing`);
+
     const promise = (async () => {
         try {
             const result = await computeFn();
             if (result !== undefined && result !== null) {
                 // Non-blocking cache write so response returns immediately
-                writeCache(key, result, ttlSeconds).catch(() => {});
+                const writer = options?.durable ? writeCacheBoth : writeCache;
+                writer(key, result, ttlSeconds).catch(() => {});
             }
             return result;
         } finally {

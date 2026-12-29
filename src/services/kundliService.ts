@@ -354,9 +354,14 @@ export const getSunSignPrediction = async (zodiacName: string, type: 'daily' | '
     // Key strictly by sign + calendar date (no `type`) so yesterday/today/tomorrow share one entry across days (up to 3x fewer tokens!)
     const scope = `sign:${sign}:${targetDate}`;
     const key = buildCacheKey('sun_sign_prediction', scope, lang);
-    return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_48H, async () => {
-        return generateSunSignPredictionAI(zodiacName, type, targetDate, lang);
-    });
+    return getOrComputeCached(
+        key,
+        ASTRO_CACHE_TTL.STATIC_48H,
+        async () => {
+            return generateSunSignPredictionAI(zodiacName, type, targetDate, lang);
+        },
+        { durable: true }
+    );
 };
 
 export const getNumeroPrediction = async (input: any) => {
@@ -366,9 +371,14 @@ export const getNumeroPrediction = async (input: any) => {
     const numero = computeNumerologyTable(b);
     const scope = `numero:${numero.radical_number}:${numero.destiny_number}:${today}`;
     const key = buildCacheKey('numero_prediction', scope, lang);
-    return getOrComputeCached(key, getSecondsUntilMidnightIST(), async () => {
-        return generateNumeroPredictionAI(numero.radical_number, numero.destiny_number, today, lang);
-    });
+    return getOrComputeCached(
+        key,
+        getSecondsUntilMidnightIST(),
+        async () => {
+            return generateNumeroPredictionAI(numero.radical_number, numero.destiny_number, today, lang);
+        },
+        { durable: true }
+    );
 };
 
 export default {
