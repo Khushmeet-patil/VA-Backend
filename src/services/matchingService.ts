@@ -68,7 +68,13 @@ export const getDetailedMatchingReport = async (input: any) => {
     }
 
     return {
-        ashtakoota: mathReport.ashtakoota,
+        ashtakoota: {
+            ...mathReport.ashtakoota,
+            conclusion: {
+                status: conclusion.status ?? mathReport.received_points >= 18,
+                report: conclusion.report || '',
+            },
+        },
         manglik: {
             ...mathReport.manglik,
             conclusion: {
@@ -76,9 +82,12 @@ export const getDetailedMatchingReport = async (input: any) => {
                 report: conclusion.manglik_report || '',
             },
         },
+        vedha_dosha: mathReport.vedha_dosha,
+        rajju_dosha: mathReport.rajju_dosha,
         conclusion: {
             status: conclusion.status ?? mathReport.received_points >= 18,
             report: conclusion.report || '',
+            match_report: conclusion.report || '',
         },
         total_points: 36,
         received_points: mathReport.received_points,

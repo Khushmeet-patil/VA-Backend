@@ -322,7 +322,13 @@ export const getLalKitabRemedies = async (input: any, planetName: string) => {
     const scope = `lalkitab:${target.name.toLowerCase()}:${target.house}:${target.sign.toLowerCase()}`;
     const key = buildCacheKey('lalkitab_remedies', scope, lang);
     return getOrComputeCached(key, ASTRO_CACHE_TTL.STATIC_RULE_30D, async () => {
-        return generateLalKitabRemediesAI(target.name, target.house, target.sign, lang);
+        const aiResult = await generateLalKitabRemediesAI(target.name, target.house, target.sign, lang);
+        return {
+            planet: target.name,
+            house: target.house,
+            sign: target.sign,
+            ...aiResult,
+        };
     });
 };
 

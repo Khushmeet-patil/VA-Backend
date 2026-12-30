@@ -326,7 +326,7 @@ export const computePlanets = (input: BirthInput) => {
             fullDegree: Number(sid.toFixed(4)),
             normDegree: Number(normDeg.toFixed(4)),
             speed: Number(speed.toFixed(4)),
-            isRetro: speed < 0 || name === 'Rahu' || name === 'Ketu' ? 'true' : 'false',
+            isRetro: speed < 0 || name === 'Rahu' || name === 'Ketu',
             sign: SIGNS[signIdx],
             signLord: SIGN_LORDS[signIdx],
             nakshatra: NAKSHATRAS[nakIdx],
@@ -346,7 +346,7 @@ export const computePlanets = (input: BirthInput) => {
         fullDegree: Number(ascDeg.toFixed(4)),
         normDegree: Number((ascDeg % 30).toFixed(4)),
         speed: 0,
-        isRetro: 'false',
+        isRetro: false,
         sign: SIGNS[ascSignIdx],
         signLord: SIGN_LORDS[ascSignIdx],
         nakshatra: NAKSHATRAS[ascNakIdx],
@@ -777,47 +777,104 @@ export const computeMajorYoginiDasha = (input: BirthInput) => {
 
 export const computeSubYoginiDasha = (input: BirthInput) => {
     const majors = computeMajorYoginiDasha(input);
-    const birthUtc = Date.UTC(Number(input.year), Number(input.month) - 1, Number(input.day), Number(input.hour ?? 12), Number(input.min ?? 0));
-    const current = majors[0];
-    const startIdx = YOGINI_ORDER.findIndex((y) => y.name === current.dasha_name);
-    const span = current.duration * YEAR_MS;
-    let cursor = birthUtc;
-    return Array.from({ length: 8 }, (_, i) => {
-        const y = YOGINI_ORDER[(startIdx + i) % 8];
-        const dur = span * (y.years / 36);
-        const s = cursor;
-        const e = s + dur;
-        cursor = e;
+    const parseDateMs = (str: string): number => {
+        const [dPart, tPart = '00:00'] = String(str).split(' ');
+        const [dd, mm, yyyy] = dPart.split('-').map(Number);
+        const [hh, min] = tPart.split(':').map(Number);
+        return Date.UTC(yyyy || 2000, (mm || 1) - 1, dd || 1, hh || 0, min || 0);
+    };
+
+    return majors.map((major) => {
+        const startIdx = YOGINI_ORDER.findIndex((y) => y.name === major.dasha_name);
+        const span = major.duration * YEAR_MS;
+        let cursor = parseDateMs(major.start_date);
+        const sub_dasha = Array.from({ length: 8 }, (_, i) => {
+            const y = YOGINI_ORDER[(startIdx + i) % 8];
+            const dur = span * (y.years / 36);
+            const s = cursor;
+            const e = s + dur;
+            cursor = e;
+            return {
+                dasha_id: (startIdx + i) % 8,
+                dasha_name: y.name,
+                start_date: formatDashaDate(new Date(s)),
+                end_date: formatDashaDate(new Date(e)),
+            };
+        });
         return {
-            dasha_id: (startIdx + i) % 8,
-            dasha_name: y.name,
-            start_date: formatDashaDate(new Date(s)),
-            end_date: formatDashaDate(new Date(e)),
+            major_dasha: {
+                dasha_id: major.dasha_id,
+                dasha_name: major.dasha_name,
+                duration: major.duration,
+                start_date: major.start_date,
+                end_date: major.end_date,
+            },
+            sub_dasha,
         };
     });
 };
 
 /**
  * Deterministic Ashtakavarga totals (classical 337-bindu distribution scaled by chart placements).
+ * Supports classical 7 planets plus Ascendant, Rahu, and Ketu using each point's own sign position.
  */
 const ASHTAK_TOTALS: Record<string, number> = {
     Sun: 48, Moon: 49, Mars: 39, Mercury: 54, Jupiter: 56, Venus: 52, Saturn: 39,
 };
 
+const EXTENDED_ASHTAK_TOTALS: Record<string, number> = {
+    ...ASHTAK_TOTALS,
+    Ascendant: 49,
+    Rahu: 42,
+    Ketu: 42,
+};
+
+const ASHTAK_FAVORABLE_OFFSETS: Record<string, number[]> = {
+    Sun: [1, 2, 4, 7, 8, 9, 10, 11],
+    Moon: [1, 3, 6, 7, 10, 11],
+    Mars: [1, 2, 4, 7, 8, 10, 11],
+    Mercury: [1, 3, 5, 6, 9, 10, 11, 12],
+    Jupiter: [1, 2, 3, 4, 7, 8, 10, 11],
+    Venus: [1, 2, 3, 4, 5, 8, 9, 11, 12],
+    Saturn: [3, 5, 6, 10, 11],
+    Ascendant: [1, 3, 6, 10, 11],
+    Rahu: [2, 3, 6, 8, 10, 11],
+    Ketu: [3, 6, 9, 11, 12],
+};
+
 export const computePlanetAshtak = (input: BirthInput, planetName: string) => {
-    const { planets } = computePlanets(input);
-    const key = Object.keys(ASHTAK_TOTALS).find((k) => k.toLowerCase() === planetName.toLowerCase()) || 'Sun';
-    const targetTotal = ASHTAK_TOTALS[key];
-    const refPlanet = planets.find((p) => p.name === key) || planets[0];
+    const { allWithAsc } = computePlanets(input);
+    const normalized = planetName.trim().toLowerCase();
+    const key =
+        normalized === 'asc' || normalized === 'ascendant'
+            ? 'Ascendant'
+            : Object.keys(EXTENDED_ASHTAK_TOTALS).find((k) => k.toLowerCase() === normalized) || 'Sun';
+    const targetTotal = EXTENDED_ASHTAK_TOTALS[key];
+    const refPlanet = allWithAsc.find((p) => p.name === key) || allWithAsc[0];
+    const favorable = new Set(ASHTAK_FAVORABLE_OFFSETS[key] || ASHTAK_FAVORABLE_OFFSETS.Sun);
 
     const weights = SIGNS.map((_, idx) => {
-        const dist = (idx - refPlanet.signIndex + 12) % 12;
-        return [1, 2, 4, 7, 8, 9, 10, 11].includes(dist + 1) ? 5 : 3;
+        const dist = ((idx - refPlanet.signIndex + 12) % 12) + 1;
+        return favorable.has(dist) ? 5 : 3;
     });
     const wSum = weights.reduce((a, b) => a + b, 0);
-    const values = weights.map((w) => Math.max(0, Math.min(8, Math.round((w / wSum) * targetTotal))));
-    const diff = targetTotal - values.reduce((a, b) => a + b, 0);
-    values[refPlanet.signIndex] = Math.max(0, Math.min(8, values[refPlanet.signIndex] + diff));
+    const values = weights.map((w) => Math.max(1, Math.min(8, Math.round((w / wSum) * targetTotal))));
+
+    // Distribute rounding remainder across signs without overflowing [0, 8]
+    let diff = targetTotal - values.reduce((a, b) => a + b, 0);
+    let cursor = refPlanet.signIndex;
+    let guard = 0;
+    while (diff !== 0 && guard < 120) {
+        if (diff > 0 && values[cursor] < 8) {
+            values[cursor]++;
+            diff--;
+        } else if (diff < 0 && values[cursor] > 0) {
+            values[cursor]--;
+            diff++;
+        }
+        cursor = (cursor + 1) % 12;
+        guard++;
+    }
 
     const points: Record<string, number> = {};
     SIGNS.forEach((s, i) => {
@@ -873,7 +930,7 @@ export const computeKpPlanets = (input: BirthInput) => {
         planet_name: p.name,
         degree: p.fullDegree,
         formatted_degree: `${Math.floor(p.normDegree)}° ${Math.floor((p.normDegree % 1) * 60)}'`,
-        is_retro: p.isRetro === 'true',
+        is_retro: p.isRetro === true || p.isRetro === 'true',
         norm_degree: p.normDegree,
         house: p.house,
         sign: p.sign,
@@ -903,6 +960,39 @@ export const computeKpHouseCusps = (input: BirthInput) => {
     });
 };
 
+const LUNAR_MONTHS = [
+    'Chaitra', 'Vaishakha', 'Jyeshtha', 'Ashadha', 'Shravana', 'Bhadrapada',
+    'Ashwin', 'Kartika', 'Margashirsha', 'Pausha', 'Magha', 'Phalguna',
+] as const;
+
+const DISHA_SHOOL_BY_DAY = ['West', 'East', 'North', 'North', 'South', 'West', 'East'] as const;
+const RAHU_KAAL_SLOT = [8, 2, 7, 5, 6, 4, 3] as const;     // 1-indexed octant of daytime
+const YAMGHANT_SLOT = [5, 4, 3, 2, 1, 7, 6] as const;
+const GULIKA_SLOT = [7, 6, 5, 4, 3, 2, 1] as const;
+
+const parseTimeToMinutes = (hhmmss: string): number => {
+    const [h = 0, m = 0, s = 0] = String(hhmmss).split(':').map(Number);
+    return h * 60 + m + s / 60;
+};
+
+const formatMinutes12h = (totalMin: number): string => {
+    const wrapped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+    const h24 = Math.floor(wrapped / 60);
+    const m = wrapped % 60;
+    const ampm = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 || 12;
+    return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+};
+
+const calcKaalWindow = (sunriseMin: number, dayLenMin: number, slot1Based: number) => {
+    const octant = dayLenMin / 8;
+    const start = sunriseMin + (slot1Based - 1) * octant;
+    return {
+        start: formatMinutes12h(start),
+        end: formatMinutes12h(start + octant),
+    };
+};
+
 /**
  * Deterministic Panchang for a date + location.
  */
@@ -917,8 +1007,35 @@ export const computePanchang = (input: BirthInput) => {
     const nakIdx = getNakshatraIndex(moon.fullDegree);
     const yogaIdx = Math.floor(norm360(moon.fullDegree + sun.fullDegree) / (360 / 27)) % 27;
     const karanaIdx = Math.floor(diff / 6) % 7;
-    const jsDate = new Date(Date.UTC(Number(input.year), Number(input.month) - 1, Number(input.day)));
-    const dayName = VARAS[jsDate.getUTCDay()];
+    const year = Number(input.year);
+    const month = Number(input.month);
+    const day = Number(input.day);
+    const jsDate = new Date(Date.UTC(year, month - 1, day));
+    const dayIdx = jsDate.getUTCDay();
+    const dayName = VARAS[dayIdx];
+
+    // Solar-based Muhurta & Inauspicious Kaal windows
+    const sunriseMin = parseTimeToMinutes(sunrise);
+    const sunsetMin = parseTimeToMinutes(sunset);
+    const dayLenMin = Math.max(480, sunsetMin - sunriseMin);
+    const solarNoonMin = sunriseMin + dayLenMin / 2;
+    const muhurtaHalf = dayLenMin / 30; // ~1/15th of daytime (~48 min)
+
+    const abhijit_muhurta = {
+        start: formatMinutes12h(solarNoonMin - muhurtaHalf),
+        end: formatMinutes12h(solarNoonMin + muhurtaHalf),
+    };
+    const rahukaal = calcKaalWindow(sunriseMin, dayLenMin, RAHU_KAAL_SLOT[dayIdx]);
+    const yamghant_kaal = calcKaalWindow(sunriseMin, dayLenMin, YAMGHANT_SLOT[dayIdx]);
+    const guliKaal = calcKaalWindow(sunriseMin, dayLenMin, GULIKA_SLOT[dayIdx]);
+
+    // Samvat & Lunar Month (Amanta / Purnimanta)
+    const beforeNewYear = month < 3 || (month === 3 && day < 22);
+    const shaka_samvat = year - (beforeNewYear ? 79 : 78);
+    const vikram_samvat = year + (beforeNewYear ? 56 : 57);
+    const isShukla = tithiNum <= 15;
+    const amantaIdx = (sun.signIndex + 1) % 12; // Approx Chaitra when Sun enters Pisces/Aries
+    const purnimantaIdx = isShukla ? amantaIdx : (amantaIdx + 1) % 12;
 
     return {
         day: dayName,
@@ -967,8 +1084,19 @@ export const computePanchang = (input: BirthInput) => {
             },
             end_time: { hour: 16, minute: 30, second: 0 },
         },
-        paksha: tithiNum <= 15 ? 'Shukla Paksha' : 'Krishna Paksha',
-        ritu: getRitu(Number(input.month)),
+        paksha: isShukla ? 'Shukla Paksha' : 'Krishna Paksha',
+        shaka_samvat,
+        vikram_samvat,
+        hindu_maah: {
+            amanta: LUNAR_MONTHS[amantaIdx],
+            purnimanta: LUNAR_MONTHS[purnimantaIdx],
+        },
+        disha_shool: DISHA_SHOOL_BY_DAY[dayIdx],
+        abhijit_muhurta,
+        rahukaal,
+        yamghant_kaal,
+        guliKaal,
+        ritu: getRitu(month),
         sun_sign: sun.sign,
         moon_sign: moon.sign,
         julian_day: Number(jd.toFixed(4)),
@@ -1007,14 +1135,17 @@ export const computeSadhesatiCurrentStatus = (input: BirthInput) => {
     const isUndergoing = dist === 11 || dist === 0 || dist === 1;
     const phase = dist === 11 ? 'Rising Phase (12th house)' : dist === 0 ? 'Peak Phase (1st house)' : dist === 1 ? 'Setting Phase (2nd house)' : 'None';
 
+    const whatIs = 'Sade Sati is the 7.5-year transit of Saturn across the 12th, 1st, and 2nd signs from your natal Moon sign.';
     return {
         consideration_date: now.toISOString().slice(0, 10),
         moon_sign: moon.sign,
         saturn_sign: saturnNow.sign,
-        is_saturn_retrograde: saturnNow.isRetro === 'true',
+        is_saturn_retrograde: saturnNow.isRetro === true || saturnNow.isRetro === 'true',
         sadhesati_phase: phase,
         is_undergoing_sadhesati: isUndergoing,
-        what_is_sadhesati: 'Sade Sati is the 7.5-year transit of Saturn across the 12th, 1st, and 2nd signs from your natal Moon sign.',
+        is_present: isUndergoing,
+        what_is_sadhesati: whatIs,
+        description: whatIs,
     };
 };
 
@@ -1038,6 +1169,22 @@ export const computeSadhesatiLifeDetails = (input: BirthInput) => {
     }
     return phases;
 };
+
+// Classical Vedha (obstruction) Nakshatra pairs (0-indexed into NAKSHATRAS)
+const VEDHA_PAIRS: Array<[number, number]> = [
+    [0, 17], [1, 16], [2, 15], [3, 14], [4, 22], [5, 21], [6, 20],
+    [7, 19], [8, 18], [9, 26], [10, 25], [11, 24], [12, 23],
+];
+
+// Classical Rajju groups by Nakshatra index (0..26)
+const RAJJU_BY_NAK = [
+    'Pada', 'Kati', 'Nabhi', 'Kantha', 'Siro', 'Kantha', 'Nabhi', 'Kati', 'Pada',
+    'Pada', 'Kati', 'Nabhi', 'Kantha', 'Siro', 'Kantha', 'Nabhi', 'Kati', 'Pada',
+    'Pada', 'Kati', 'Nabhi', 'Kantha', 'Siro', 'Kantha', 'Nabhi', 'Kati', 'Pada',
+] as const;
+
+const hasVedhaDosha = (mNak: number, fNak: number): boolean =>
+    VEDHA_PAIRS.some(([a, b]) => (mNak === a && fNak === b) || (mNak === b && fNak === a));
 
 /**
  * Classical Ashtakoota 36-point Guna Milan matching between boy & girl.
@@ -1075,6 +1222,11 @@ export const computeAshtakootaMatching = (boy: BirthInput, girl: BirthInput) => 
     const mManglik = computeManglik(mData.planets);
     const fManglik = computeManglik(fData.planets);
 
+    const vedhaStatus = hasVedhaDosha(mNak, fNak);
+    const maleRajju = RAJJU_BY_NAK[mNak];
+    const femaleRajju = RAJJU_BY_NAK[fNak];
+    const rajjuStatus = maleRajju === femaleRajju;
+
     return {
         total_points: 36,
         received_points: total,
@@ -1092,7 +1244,24 @@ export const computeAshtakootaMatching = (boy: BirthInput, girl: BirthInput) => 
         manglik: {
             male: mManglik,
             female: fManglik,
+            status: mManglik.is_present || fManglik.is_present,
+            male_percentage: mManglik.percentage_manglik_present,
+            female_percentage: fManglik.percentage_manglik_present,
             conclusion: { match: mManglik.is_present === fManglik.is_present, report: '' },
+        },
+        vedha_dosha: {
+            status: vedhaStatus,
+            description: vedhaStatus
+                ? `Vedha Dosha is present between ${NAKSHATRAS[mNak]} and ${NAKSHATRAS[fNak]} Nakshatras. Consulting an astrologer for remedies is advised.`
+                : `No Vedha Dosha detected between ${NAKSHATRAS[mNak]} and ${NAKSHATRAS[fNak]} Nakshatras.`,
+        },
+        rajju_dosha: {
+            status: rajjuStatus,
+            male_rajju: maleRajju,
+            female_rajju: femaleRajju,
+            description: rajjuStatus
+                ? `Rajju Dosha is present as both birth stars belong to the ${maleRajju} Rajju group.`
+                : `Rajju Dosha is absent (${maleRajju} and ${femaleRajju} Rajju groups are compatible).`,
         },
         boy_moon_sign: mMoon.sign,
         girl_moon_sign: fMoon.sign,
