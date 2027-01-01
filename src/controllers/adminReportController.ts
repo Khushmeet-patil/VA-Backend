@@ -269,7 +269,10 @@ export const adminReorderReports = async (req: Request, res: Response) => {
         }
         await ReportProduct.bulkWrite(
             order.map((id: string, index: number) => ({
-                updateOne: { filter: { _id: id }, update: { $set: { sortOrder: index + 1 } } },
+                updateOne: {
+                    filter: { _id: new mongoose.Types.ObjectId(id) },
+                    update: { $set: { sortOrder: index + 1 } },
+                },
             }))
         );
         res.json({ success: true, message: 'Order saved' });
