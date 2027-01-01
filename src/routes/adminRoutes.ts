@@ -79,6 +79,16 @@ import {
     getCallStats
 } from '../controllers/adminController';
 import { getAvailabilityLogs } from '../controllers/astrologerPanelController';
+import {
+    adminGetReports,
+    adminGetReport,
+    adminCreateReport,
+    adminUpdateReport,
+    adminToggleReport,
+    adminReorderReports,
+    adminDeleteReport,
+    adminGetReportOrders,
+} from '../controllers/adminReportController';
 import { authMiddleware, adminMiddleware } from '../middleware/auth';
 import {
     getPrewrittenMessages,
@@ -92,6 +102,17 @@ const router = express.Router();
 // Protect all routes
 router.use(authMiddleware);
 router.use(adminMiddleware);
+
+// Report catalog (PDF reports sold in the app) + orders.
+// Static paths (/orders, /reorder) must be declared before '/:id'.
+router.get('/reports', adminGetReports);
+router.get('/reports/orders', adminGetReportOrders);
+router.put('/reports/reorder', adminReorderReports);
+router.post('/reports', adminCreateReport);
+router.get('/reports/:id', adminGetReport);
+router.put('/reports/:id', adminUpdateReport);
+router.patch('/reports/:id/toggle', adminToggleReport);
+router.delete('/reports/:id', adminDeleteReport);
 
 // Dashboard
 router.get('/dashboard', getDashboardStats);

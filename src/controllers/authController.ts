@@ -352,7 +352,7 @@ export const updateProfile = async (req: Request, res: Response) => {
         let tzone = req.body.tzone || 5.5; // Default to India if not provided
 
         // If POB is new/changed and we don't have lat/lon from frontend
-        if (finalPob && (lat === undefined || lon === undefined)) {
+        if (finalPob && (!lat || !lon)) {
             try {
                 const geo = await geoService.getGeoDetails(finalPob);
                 if (geo.status && geo.data && geo.data.length > 0) {
@@ -374,8 +374,8 @@ export const updateProfile = async (req: Request, res: Response) => {
         }
 
 
-        if (lat !== undefined) updateData.lat = lat;
-        if (lon !== undefined) updateData.lon = lon;
+        if (lat) updateData.lat = lat;
+        if (lon) updateData.lon = lon;
         if (timezone !== undefined) updateData.timezone = timezone;
         if (tzone !== undefined) updateData.tzone = tzone;
         if (day !== undefined) updateData.day = day;

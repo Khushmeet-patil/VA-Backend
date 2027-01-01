@@ -171,7 +171,7 @@ export const createProfile = async (req: AuthRequest, res: Response) => {
         };
 
         // Geocode Place of Birth only if lat/lon not provided
-        if (placeOfBirth && (newProfile.lat === undefined || newProfile.lon === undefined)) {
+        if (placeOfBirth && (!newProfile.lat || !newProfile.lon)) {
             try {
                 const geo = await geoService.getGeoDetails(placeOfBirth);
                 if (geo.status && geo.data && geo.data.length > 0) {
@@ -306,7 +306,32 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         let hourVal = reqHour;
         let minVal = reqMin;
 
-        // Fallback geocoding if place changed and no coords provided
+        // The app sends 0/0 when no coordinates were picked. Treat that as "not provided"
+        // and geocode the place instead of storing a location in the Atlantic Ocean.
+        const hasValidCoords = (v: any) => typeof v === 'number' && isFinite(v) && v !== 0;
+        if (!hasValidCoords(lat) || !hasValidCoords(lon)) {
+            lat = undefined;
+            lon = undefined;
+            if (placeOfBirth) {
+                try {
+                    const geo = await geoService.getGeoDetails(placeOfBirth);
+                    if (geo.status && geo.data && geo.data.length > 0) {
+                        const firstMatch = geo.data[0];
+                        const gLat = parseFloat(firstMatch.latitude);
+                        const gLon = parseFloat(firstMatch.longitude);
+                        if (isFinite(gLat) && isFinite(gLon)) {
+                            lat = gLat;
+                            lon = gLon;
+                            const parsedTzone = parseFloat(firstMatch.timezone);
+                            if (tzone === undefined && !isNaN(parsedTzone)) tzone = parsedTzone;
+                        }
+                    }
+                } catch (error) {
+                    console.warn('[ProfileController] Geocoding failed on update:', error);
+                }
+            }
+        }
+
         // If updating default profile, update user's main fields
         if (id === 'default') {
             if (name) user.name = name;

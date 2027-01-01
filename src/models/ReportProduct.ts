@@ -16,6 +16,8 @@ export interface IReportProduct extends Document {
     targetPageRange: ITargetPageRange;
     formType: ReportFormType;
     coverAssetKey: string;
+    /** Optional admin-uploaded cover (R2 URL). Overrides the bundled artwork in the app. */
+    coverImageUrl?: string;
     isActive: boolean;
     sortOrder: number;
     createdAt: Date;
@@ -87,6 +89,11 @@ const ReportProductSchema = new Schema<IReportProduct>(
             type: String,
             required: true,
             trim: true,
+        },
+        coverImageUrl: {
+            type: String,
+            trim: true,
+            default: '',
         },
         isActive: {
             type: Boolean,
