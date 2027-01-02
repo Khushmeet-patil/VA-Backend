@@ -88,6 +88,7 @@ import {
     adminReorderReports,
     adminDeleteReport,
     adminGetReportOrders,
+    adminPreviewReport,
 } from '../controllers/adminReportController';
 import { authMiddleware, adminMiddleware } from '../middleware/auth';
 import {
@@ -109,6 +110,7 @@ router.get('/reports', adminGetReports);
 router.get('/reports/orders', adminGetReportOrders);
 router.put('/reports/reorder', adminReorderReports);
 router.post('/reports', adminCreateReport);
+router.get('/reports/:id/sample', adminPreviewReport);
 router.get('/reports/:id', adminGetReport);
 router.put('/reports/:id', adminUpdateReport);
 router.patch('/reports/:id/toggle', adminToggleReport);

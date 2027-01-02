@@ -18,6 +18,8 @@ import { RenderDoc, RenderSection, renderCatalogReportHtml } from './renderer';
 export interface CatalogReportInput {
     productSlug: string;
     language: string;
+    /** Page range promised in the catalog. The report is written and fitted to land inside it. */
+    targetPages?: { min: number; max: number };
     /** Single / numerology */
     name?: string; gender?: string; day?: number; month?: number; year?: number; hour?: number; min?: number;
     lat?: number; lon?: number; tzone?: number; place?: string;
@@ -98,39 +100,69 @@ const fallbackChapter = (ch: Chapter, slice: any, datasets: Record<string, Datas
     };
 };
 
-interface ChapterOutput { heading: string; paragraphs: string[]; keyPoints: string[] }
+interface PartOutput { sub: string; paras: string[] }
+interface ChapterOutput { heading: string; parts: PartOutput[]; keyPoints: string[] }
 
-const writeChapter = async (
-    bp: Blueprint, ch: Chapter, lang: string, facts: ChartFacts, facts2: ChartFacts | undefined, datasets: Record<string, Dataset>, nowStr: string
-): Promise<ChapterOutput> => {
+/** Each extra part of a chapter looks at the same facts from a different, non-overlapping angle. */
+const ANGLES = [
+    'the core reading: what the placements say and how they work together',
+    'how this shows up in everyday life: concrete patterns, strengths and typical situations',
+    'challenges and blind spots, handled honestly, with practical ways forward',
+    'timing: how the running and coming periods (use only the dates given) colour this area',
+    'people and environment: how others and the surroundings interact with this theme',
+    'the next 12 months: realistic opportunities, cautions and priorities',
+    'habits and decisions: a practical deep-dive the reader can act on this month',
+    'reflection: questions to ask yourself, and how to recognise progress',
+];
+const MAX_PARTS = ANGLES.length;
+
+/** Words one A4 page holds at the report's type size (measured from the print CSS). */
+const WORDS_PER_PAGE = 400;
+
+const isHi = (l: string) => l === 'hi';
+
+interface PartRequest {
+    bp: Blueprint; ch: Chapter; lang: string; facts: ChartFacts; facts2?: ChartFacts;
+    datasets: Record<string, Dataset>; nowStr: string;
+    index: number; total: number; words: number; covered: string[];
+}
+
+const writePart = async (r: PartRequest): Promise<{ heading: string; part: PartOutput; keyPoints: string[] } | null> => {
+    const { bp, ch, lang, facts, facts2, datasets, nowStr, index, total, words, covered } = r;
     const slice = sliceFacts(facts, ch.houses, ch.planets);
     const payload: any = { person: facts.person.name, chart: slice };
     if (facts2) { payload.partner = { name: facts2.person.name, chart: sliceFacts(facts2, ch.houses, ch.planets) }; }
     (ch.data || []).forEach((k) => { if (datasets[k]) payload[k] = datasets[k].data; });
     if (bp.kind !== 'numerology') payload.runningDasha = currentDashaLine(facts);
 
+    const paraCount = Math.max(2, Math.min(7, Math.round(words / 85)));
+    const first = index === 0;
+    const multi = total > 1;
     const prompt =
-        `Write ONE chapter of a paid, personalised PDF report titled "${bp.title}" for ${sanitizePromptValue(facts.person.name)}` +
+        `Write ${multi ? `PART ${index + 1} OF ${total} of` : 'ONE'} chapter of a paid, personalised PDF report titled "${bp.title}" for ${sanitizePromptValue(facts.person.name)}` +
         `${facts2 ? ` and ${sanitizePromptValue(facts2.person.name)}` : ''}.\n` +
         `Report purpose: ${bp.purpose}\nChapter: "${ch.heading}"\nThis chapter must cover: ${ch.focus}\n` +
-        `Language: ${langName(lang)}${lang === 'hi' ? ' (translate the chapter heading too)' : ' (keep the chapter heading exactly as given)'}.\nToday: ${nowStr}.\n\n` +
+        (multi ? `THIS PART'S ANGLE: ${ANGLES[Math.min(index, MAX_PARTS - 1)]}.\nOther parts of the chapter cover the other angles, so stay on this one and do not repeat general points. ${covered.length ? `Already written elsewhere in this chapter: ${covered.join(' | ')}.\n` : ''}` : '') +
+        `Language: ${langName(lang)}${lang === 'hi' && first ? ' (translate the chapter heading too)' : ''}.\nToday: ${nowStr}.\n\n` +
         `AUTHORITATIVE FACTS (use only these; never invent placements, dates or numbers):\n${clip(payload)}\n\n` +
         `Rules:\n- Address the reader as "you" (for two people, refer to them by name).\n` +
-        `- 3 to 4 paragraphs, each 3–5 sentences (about 230–330 words total).\n` +
+        `- ${paraCount} paragraphs of 3–5 sentences each, AT LEAST ${words} words in total (this length is required).\n` +
         `- Name the specific placements (planet, sign, house, nakshatra, period dates) and explain what each means in daily life.\n` +
         `- Be balanced: state difficulties honestly but always give a constructive way forward. No fear, no guarantees, no medical/legal/financial certainty.\n` +
         `- If the facts say something is absent (no dosha, no yoga), say so plainly and calmly.\n- Do not repeat generic astrology definitions the reader does not need; do not mention that you are an AI.\n` +
-        `- Also give exactly 3 key takeaways (each under 18 words).\n` +
-        `Return JSON: {"heading": string, "paragraphs": string[], "keyPoints": string[]}.`;
+        `- "subheading": a short title (3–6 words) for this part.\n` +
+        (first ? `- Also give exactly 3 key takeaways for the WHOLE chapter (each under 18 words).\n` : '- keyPoints: return an empty array.\n') +
+        `Return JSON: {"heading": string, "subheading": string, "paragraphs": string[], "keyPoints": string[]}.`;
 
     const schema = {
         type: 'OBJECT',
         properties: {
             heading: { type: 'STRING' },
+            subheading: { type: 'STRING' },
             paragraphs: { type: 'ARRAY', items: { type: 'STRING' } },
             keyPoints: { type: 'ARRAY', items: { type: 'STRING' } },
         },
-        required: ['heading', 'paragraphs', 'keyPoints'],
+        required: ['heading', 'subheading', 'paragraphs', 'keyPoints'],
     };
 
     let lastErr: any;
@@ -139,27 +171,60 @@ const writeChapter = async (
             const out: any = await generateGeminiJson({
                 systemInstruction: SYSTEM,
                 model: geminiConfig.defaultModel,
-                maxOutputTokens: 1600,
+                maxOutputTokens: Math.min(8000, Math.ceil(words * (isHi(lang) ? 6 : 2.4)) + 900),
                 responseSchema: schema,
                 prompt,
             });
-            const paragraphs = (Array.isArray(out?.paragraphs) ? out.paragraphs : []).map((p: any) => String(p).trim()).filter(Boolean);
-            if (paragraphs.length >= 2) {
+            const paras = (Array.isArray(out?.paragraphs) ? out.paragraphs : []).map((p: any) => String(p).trim()).filter(Boolean);
+            if (paras.length >= 2) {
                 return {
-                    heading: lang === 'hi' && out.heading ? String(out.heading) : ch.heading,
-                    paragraphs,
+                    heading: isHi(lang) && out.heading ? String(out.heading) : ch.heading,
+                    part: { sub: String(out.subheading || '').trim(), paras },
                     keyPoints: (Array.isArray(out.keyPoints) ? out.keyPoints : []).map((k: any) => String(k).trim()).filter(Boolean).slice(0, 4),
                 };
             }
-            lastErr = new Error('empty chapter');
+            lastErr = new Error('empty part');
         } catch (e: any) {
             lastErr = e;
         }
     }
-    console.error(`[Report] chapter "${ch.heading}" fell back to computed facts:`, lastErr?.message);
-    const fb = fallbackChapter(ch, slice, datasets);
-    return { heading: ch.heading, ...fb };
+    console.error(`[Report] "${ch.heading}" part ${index + 1}/${total} failed:`, lastErr?.message);
+    return null;
 };
+
+const wordCount = (paras: string[]) => paras.reduce((n, p) => n + p.split(/\s+/).filter(Boolean).length, 0);
+
+/** Flatten parts into renderer paragraphs; a part's subheading is marked with "## ". */
+const flatten = (parts: PartOutput[]): string[] =>
+    parts.flatMap((p) => (parts.length > 1 && p.sub ? ['## ' + p.sub, ...p.paras] : p.paras));
+
+// ---- page counting: measured on the real print layout so the promise in the catalog holds
+type PageCounter = (html: string) => Promise<number | null>;
+
+const countPagesWithBrowser: PageCounter = async (html) => {
+    try {
+        const puppeteer = await import('puppeteer');
+        const browser = await puppeteer.default.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(html, { waitUntil: 'networkidle0' });
+            const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
+            const matches = Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g);
+            return matches ? matches.length : null;
+        } finally {
+            await browser.close();
+        }
+    } catch (e: any) {
+        console.warn('[Report] page count unavailable, using an estimate:', e?.message);
+        return null;
+    }
+};
+
+let pageCounter: PageCounter = countPagesWithBrowser;
+/** Lets tests or another environment supply its own page counter. */
+export const setPageCounter = (fn: PageCounter) => { pageCounter = fn; };
+
+const tablePages = (tables: TableSpec[]) => tables.reduce((n, t) => n + 0.12 + t.rows.length / 38, 0);
 
 const planetTable = (f: ChartFacts): TableSpec => ({
     title: f.person.name ? `Planetary Positions — ${f.person.name}` : 'Planetary Positions',
@@ -192,12 +257,34 @@ export const generateCatalogReport = async (input: CatalogReportInput, now: Date
         try { datasets[k] = buildDataset(k, ctx); } catch (e: any) { console.error(`[Report] dataset ${k} failed:`, e?.message); datasets[k] = { data: {}, tables: [] }; }
     });
 
-    // ---- chapters (AI, 4 at a time)
-    const written = await runPool(bp.chapters, 4, (ch) => writeChapter(bp, ch, lang, facts, facts2, datasets, nowStr));
+    // ---- length plan: how many words each chapter needs to land inside the promised page range
+    const range = input.targetPages && input.targetPages.min >= 1 && input.targetPages.max >= input.targetPages.min ? input.targetPages : null;
+    const targetPages = range ? range.min + (range.max - range.min) * 0.5 : 0;
+    const allTables = keys.flatMap((k) => datasets[k]?.tables || []);
+    const fixedPages = 5.5 + tablePages(allTables) + bp.chapters.length * 0.3;
+    let perChapterWords = 280;
+    if (range) perChapterWords = Math.max(200, Math.round(((targetPages - fixedPages) * WORDS_PER_PAGE) / bp.chapters.length));
+    const partsPer = Math.max(1, Math.min(MAX_PARTS, Math.round(perChapterWords / 300)));
+    const partWords = Math.round(perChapterWords / partsPer);
+
+    // ---- chapters (AI): every part of every chapter is an independent call, 6 at a time
+    const jobs = bp.chapters.flatMap((ch, ci) => Array.from({ length: partsPer }, (_, pi) => ({ ci, pi, ch })));
+    const results = await runPool(jobs, 10, (j) => writePart({
+        bp, ch: j.ch, lang, facts, facts2, datasets, nowStr, index: j.pi, total: partsPer, words: partWords, covered: [],
+    }));
+    const outputs: ChapterOutput[] = bp.chapters.map((ch, ci) => {
+        const mine = jobs.map((j, ji) => (j.ci === ci ? results[ji] : undefined)).filter((r): r is NonNullable<typeof r> => !!r);
+        if (mine.length === 0) {
+            const fb = fallbackChapter(ch, sliceFacts(facts, ch.houses, ch.planets), datasets);
+            console.error(`[Report] chapter "${ch.heading}" fell back to computed facts`);
+            return { heading: ch.heading, parts: [{ sub: '', paras: fb.paragraphs }], keyPoints: [] };
+        }
+        return { heading: mine[0].heading, parts: mine.map((m) => m.part), keyPoints: mine[0].keyPoints };
+    });
 
     // ---- attach computed tables to chapters (by hint, else first chapter that requested the dataset)
     const sections: RenderSection[] = bp.chapters.map((ch, i) => ({
-        heading: written[i].heading, paragraphs: written[i].paragraphs, keyPoints: written[i].keyPoints, tables: [], visuals: [],
+        heading: outputs[i].heading, paragraphs: flatten(outputs[i].parts), keyPoints: outputs[i].keyPoints, tables: [], visuals: [],
     }));
     keys.forEach((k) => {
         const idxs = bp.chapters.map((c, i) => ((c.data || []).indexOf(k) >= 0 ? i : -1)).filter((i) => i >= 0);
@@ -318,11 +405,62 @@ export const generateCatalogReport = async (input: CatalogReportInput, now: Date
         generatedOn: nowStr,
     };
 
+    const refresh = () => { sections.forEach((sec, i) => { sec.paragraphs = flatten(outputs[i].parts); }); };
+    const estimate = () => fixedPages + sections.reduce((n, sec) => n + wordCount(sec.paragraphs.filter((p) => p.indexOf('## ') !== 0)) / WORDS_PER_PAGE, 0);
+    const measure = async (): Promise<number> => {
+        const counted = await pageCounter(renderCatalogReportHtml(doc));
+        return counted ?? Math.round(estimate());
+    };
+
+    // ---- fit to the promised range: measure the real layout, then add or remove whole parts
+    if (range) {
+        for (let round = 0; round < 3; round++) {
+            const pages = await measure();
+            console.log(`[Report] ${bp.slug}: ${pages} pages (target ${range.min}-${range.max})`);
+            if (pages >= range.min && pages <= range.max) break;
+
+            if (pages > range.max) {
+                let toCut = (pages - targetPages) * WORDS_PER_PAGE;
+                while (toCut > 0) {
+                    const victim = outputs.filter((o) => o.parts.length > 1).sort((a, b) => b.parts.length - a.parts.length)[0];
+                    if (!victim) break;
+                    const removed = victim.parts.pop()!;
+                    toCut -= wordCount(removed.paras);
+                }
+                refresh();
+            } else {
+                const need = Math.ceil(((targetPages - pages) * WORDS_PER_PAGE) / Math.max(200, partWords));
+                const adds: Array<{ ci: number }> = [];
+                const counts = outputs.map((o) => o.parts.length);
+                for (let n = 0; n < Math.min(need, 24); n++) {
+                    let best = -1;
+                    counts.forEach((c, ci) => { if (c < MAX_PARTS && (best < 0 || c < counts[best])) best = ci; });
+                    if (best < 0) break;
+                    adds.push({ ci: best });
+                    counts[best] += 1;
+                }
+                if (adds.length === 0) break;
+                const seen = outputs.map((o) => o.parts.length);
+                const extra = await runPool(adds, 10, (a) => {
+                    const idx = seen[a.ci]++;
+                    return writePart({
+                        bp, ch: bp.chapters[a.ci], lang, facts, facts2, datasets, nowStr, index: idx, total: MAX_PARTS,
+                        words: Math.max(200, partWords), covered: outputs[a.ci].parts.map((p) => p.sub).filter(Boolean),
+                    });
+                });
+                let added = 0;
+                extra.forEach((r, i) => { if (r) { outputs[adds[i].ci].parts.push(r.part); added++; } });
+                refresh();
+                if (added === 0) break;
+            }
+        }
+    }
+
     return {
         title: bp.title,
         subtitle: doc.subtitle,
         html: renderCatalogReportHtml(doc),
         summary,
-        sections: sections.map((s) => ({ heading: s.heading, content: s.paragraphs.join('\n\n') })),
+        sections: sections.map((s) => ({ heading: s.heading, content: s.paragraphs.map((p) => p.replace(/^## /, '')).join('\n\n') })),
     };
 };

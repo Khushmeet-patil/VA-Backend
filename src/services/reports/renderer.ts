@@ -55,7 +55,7 @@ export const renderCatalogReportHtml = (d: RenderDoc): string => {
 <section class="chapter">
   <h2><em>${i + 1}</em>${esc(s.heading)}</h2>
   ${s.visuals.join('')}
-  ${s.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}
+  ${s.paragraphs.map((p) => (p.indexOf('## ') === 0 ? `<h3>${esc(p.slice(3))}</h3>` : `<p>${esc(p)}</p>`)).join('')}
   ${s.tables.map(tableHtml).join('')}
   ${s.keyPoints.length ? `<div class="callout"><strong>${esc(L.takeaways)}</strong><ul>${s.keyPoints.map((k) => `<li>${esc(k)}</li>`).join('')}</ul></div>` : ''}
 </section>`).join('');
@@ -88,6 +88,7 @@ body { margin: 0; font-family: 'Inter','Noto Sans Devanagari','Segoe UI',Arial,s
 .chapter h2 { font-size: 21px; color: #7A1F3D; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 2px solid #E5CD8F; page-break-after: avoid; }
 .chapter h2 em { font-style: normal; display: inline-block; min-width: 32px; height: 32px; line-height: 32px; text-align: center; margin-right: 10px; border-radius: 50%; background: #7A1F3D; color: #FFF7E6; font-size: 14px; }
 .chapter p { margin: 0 0 12px; text-align: justify; }
+.chapter h3 { font-size: 15.5px; color: #5A1A2B; margin: 18px 0 6px; page-break-after: avoid; }
 .callout { background: #F8F1FF; border-left: 4px solid #7A1F3D; border-radius: 6px; padding: 12px 16px; margin: 14px 0; page-break-inside: avoid; }
 .callout ul { margin: 6px 0 0; padding-left: 18px; }
 .tblwrap { margin: 16px 0; page-break-inside: avoid; }

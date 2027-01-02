@@ -13,6 +13,8 @@ export interface IReportProduct extends Document {
     category: string;
     description: string;
     pricePaise: number;
+    /** Original (struck-through) price in paise. 0 / unset = no discount is shown. */
+    mrpPaise?: number;
     targetPageRange: ITargetPageRange;
     formType: ReportFormType;
     coverAssetKey: string;
@@ -74,6 +76,15 @@ const ReportProductSchema = new Schema<IReportProduct>(
             validate: {
                 validator: Number.isInteger,
                 message: 'pricePaise must be an integer amount in INR paise',
+            },
+        },
+        mrpPaise: {
+            type: Number,
+            min: 0,
+            default: 0,
+            validate: {
+                validator: Number.isInteger,
+                message: 'mrpPaise must be an integer amount in INR paise',
             },
         },
         targetPageRange: {

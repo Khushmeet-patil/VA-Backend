@@ -96,10 +96,15 @@ export const seedReportProducts = async (
         return { total: 0, upsertedCount: 0, modifiedCount: 0, matchedCount: 0 };
     }
 
-    const operations = normalized.map((doc) => ({
+    // Fields the admin panel controls (price, copy, visibility, order, cover) are written only when
+    // the report is first created; re-running the seed must never undo an admin's edits.
+    const operations = normalized.map((doc) => {
+        const { pricePaise, title, category, description, targetPageRange, isActive, sortOrder, coverAssetKey, ...structural } = doc;
+        return { doc, structural, insertOnly: { pricePaise, title, category, description, targetPageRange, isActive, sortOrder, coverAssetKey } };
+    }).map(({ doc, structural, insertOnly }) => ({
         updateOne: {
             filter: { slug: doc.slug },
-            update: { $set: doc },
+            update: { $set: structural, $setOnInsert: insertOnly },
             upsert: true,
         },
     }));

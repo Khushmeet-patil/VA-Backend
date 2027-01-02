@@ -82,7 +82,7 @@ const createInMemoryCatalog = (initial: any[] = []) => {
                         modifiedCount += 1;
                     }
                 } else if (upsert) {
-                    docs.push({ ...filter, ...update.$set });
+                    docs.push({ ...filter, ...update.$setOnInsert, ...update.$set });
                     upsertedCount += 1;
                 }
             }
@@ -189,7 +189,7 @@ test('GET /api/reports/catalog/:slug returns 404 for unknown or inactive report'
     assert.equal(inactive.state.body.success, false);
 });
 
-test('seedReportProducts is idempotent and updates existing slugs without duplicates', async () => {
+test('seedReportProducts is idempotent and never overwrites admin-edited fields', async () => {
     const { docs, model } = createInMemoryCatalog();
 
     const first = await seedReportProducts(sampleItems, model);
@@ -208,9 +208,10 @@ test('seedReportProducts is idempotent and updates existing slugs without duplic
     );
     const third = await seedReportProducts(updatedItems, model);
     assert.equal(third.upsertedCount, 0);
-    assert.equal(third.modifiedCount, 1);
+    assert.equal(third.modifiedCount, 0);
     assert.equal(docs.length, 3);
-    assert.equal(docs.find((d) => d.slug === 'career-blueprint')?.pricePaise, 34900);
+    // Price is owned by the admin panel: a re-seed keeps the existing value
+    assert.equal(docs.find((d) => d.slug === 'career-blueprint')?.pricePaise, sampleItems.find((i) => i.slug === 'career-blueprint')?.pricePaise);
 });
 
 test('seedReportProducts rejects duplicate slugs within the same batch', async () => {

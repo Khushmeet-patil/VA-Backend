@@ -34,6 +34,15 @@ const resolvePricePaise = (body: any): number | undefined => {
     return undefined;
 };
 
+/** Original price (MRP). Accepts rupees (mrp) or paise (mrpPaise); empty / 0 clears it. */
+const resolveMrpPaise = (body: any): number | undefined => {
+    const raw = body.mrpPaise !== undefined ? body.mrpPaise : body.mrp !== undefined ? body.mrp * 100 : undefined;
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return 0;
+    const v = Number(raw);
+    return Number.isFinite(v) ? Math.round(v) : NaN;
+};
+
 const resolvePageRange = (body: any): { min: number; max: number } | undefined => {
     const range = body.targetPageRange;
     const min = range?.min ?? body.pageMin;
@@ -92,6 +101,7 @@ export const adminCreateReport = async (req: Request, res: Response) => {
         const description = typeof body.description === 'string' ? body.description.trim() : '';
         const slug = slugify(body.slug || title);
         const pricePaise = resolvePricePaise(body);
+        const mrpPaise = resolveMrpPaise(body) ?? 0;
         const pageRange = resolvePageRange(body) ?? { min: 20, max: 30 };
         const formType = body.formType || 'single';
 
@@ -100,6 +110,9 @@ export const adminCreateReport = async (req: Request, res: Response) => {
         }
         if (pricePaise === undefined || !Number.isInteger(pricePaise) || pricePaise < 0) {
             return res.status(400).json({ success: false, message: 'A valid price is required' });
+        }
+        if (!Number.isInteger(mrpPaise) || mrpPaise < 0 || (mrpPaise > 0 && mrpPaise < pricePaise)) {
+            return res.status(400).json({ success: false, message: 'Original price must be empty or not lower than the selling price' });
         }
         if (!isValidRange(pageRange)) {
             return res.status(400).json({ success: false, message: 'Invalid page range' });
@@ -128,6 +141,7 @@ export const adminCreateReport = async (req: Request, res: Response) => {
             category,
             description,
             pricePaise,
+            mrpPaise,
             targetPageRange: pageRange,
             formType,
             coverAssetKey: body.coverAssetKey?.toString().trim() || `reports/${slug}/cover`,
@@ -190,6 +204,17 @@ export const adminUpdateReport = async (req: Request, res: Response) => {
                 return res.status(400).json({ success: false, message: 'Invalid price' });
             }
             report.pricePaise = pricePaise;
+        }
+
+        const mrpPaise = resolveMrpPaise(body);
+        if (mrpPaise !== undefined) {
+            if (!Number.isInteger(mrpPaise) || mrpPaise < 0) {
+                return res.status(400).json({ success: false, message: 'Invalid original price' });
+            }
+            report.mrpPaise = mrpPaise;
+        }
+        if ((report.mrpPaise ?? 0) > 0 && (report.mrpPaise as number) < report.pricePaise) {
+            return res.status(400).json({ success: false, message: 'Original price cannot be lower than the selling price' });
         }
 
         const pageRange = resolvePageRange(body);
@@ -329,5 +354,56 @@ export const adminGetReportOrders = async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error('[AdminReports] orders error:', error);
         res.status(500).json({ success: false, message: 'Failed to load report orders' });
+    }
+};
+
+
+/**
+ * GET /api/admin/reports/:id/sample?lang=en|hi&format=html|pdf
+ * Generates the report for a fixed SAMPLE birth profile (no payment, nothing stored) so the
+ * admin can check the real layout and content quality before selling it.
+ */
+export const adminPreviewReport = async (req: Request, res: Response) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).send('Invalid report id');
+        }
+        const report = await ReportProduct.findById(req.params.id).lean();
+        if (!report) return res.status(404).send('Report not found');
+
+        const { generateCatalogReport } = await import('../services/reports/generator');
+        const lang = req.query.lang === 'hi' ? 'hi' : 'en';
+        const result = await generateCatalogReport({
+            productSlug: report.slug,
+            language: lang,
+            targetPages: report.targetPageRange,
+            name: 'Sample Person', gender: 'male', day: 14, month: 8, year: 1994, hour: 10, min: 30,
+            lat: 19.076, lon: 72.8777, tzone: 5.5, place: 'Mumbai, India',
+            mFirstName: 'Aarav', mLastName: 'Sharma', mDay: 14, mMonth: 8, mYear: 1994, mHour: 10, mMinute: 30,
+            mLatitude: 19.076, mLongitude: 72.8777, mTimezone: 5.5, mPlace: 'Mumbai, India',
+            fFirstName: 'Anaya', fLastName: 'Verma', fDay: 2, fMonth: 3, fYear: 1996, fHour: 18, fMinute: 15,
+            fLatitude: 28.6139, fLongitude: 77.209, fTimezone: 5.5, fPlace: 'New Delhi, India',
+        });
+        const html = result.html.replace('<body>', '<body><div style="background:#fff3cd;color:#664d03;padding:8px 14px;font:13px sans-serif;text-align:center">ADMIN SAMPLE PREVIEW — fictional birth data, not a customer report</div>');
+
+        if (req.query.format === 'pdf') {
+            const puppeteer = await import('puppeteer');
+            const browser = await puppeteer.default.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+            try {
+                const page = await browser.newPage();
+                await page.setContent(html, { waitUntil: 'networkidle0' });
+                const buf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
+                res.setHeader('Content-Type', 'application/pdf');
+                res.setHeader('Content-Disposition', `inline; filename="sample-${report.slug}.pdf"`);
+                return res.send(buf);
+            } finally {
+                await browser.close();
+            }
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+    } catch (error: any) {
+        console.error('[AdminReports] preview error:', error);
+        return res.status(500).send(`Preview failed: ${error?.message || 'unknown error'}`);
     }
 };

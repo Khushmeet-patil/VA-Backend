@@ -10,6 +10,7 @@ import {
 } from './vedicMathEngine';
 import { generateStructuredPdfReportAI } from './geminiAstroPrompts';
 import { generateCatalogReport } from './reports/generator';
+import ReportProduct from '../models/ReportProduct';
 
 dotenv.config();
 
@@ -413,7 +414,14 @@ export default {
  */
 export const generateCatalogReportPdf = async (order: any): Promise<string> => {
     const plain = typeof order.toObject === 'function' ? order.toObject() : order;
-    const result = await generateCatalogReport({ ...plain, productSlug: plain.productSlug, language: plain.language || 'en' });
+    // The catalog promises a page range; the generator fits the report into it
+    const product: any = await ReportProduct.findOne({ slug: plain.productSlug }).select('targetPageRange').lean();
+    const result = await generateCatalogReport({
+        ...plain,
+        productSlug: plain.productSlug,
+        language: plain.language || 'en',
+        targetPages: product?.targetPageRange,
+    });
     await KundliPdfRequest.findByIdAndUpdate(order._id, {
         $set: {
             reportContent: {
