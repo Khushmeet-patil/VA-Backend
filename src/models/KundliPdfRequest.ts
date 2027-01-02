@@ -22,6 +22,9 @@ export interface IKundliPdfRequest extends Document {
     /** Generated report structured text stored directly in MongoDB (no R2 upload) */
     reportContent?: Record<string, any>;
     paymentId?: string;
+    /** Catalog product this order was bought from (ReportProduct.slug) */
+    productSlug?: string;
+    productTitle?: string;
     status: 'pending' | 'success' | 'failed';
     
     // Match Making Fields
@@ -73,6 +76,8 @@ const KundliPdfRequestSchema: Schema = new Schema({
     pdfUrl: { type: String },
     reportContent: { type: Schema.Types.Mixed },
     paymentId: { type: String, sparse: true, unique: true },
+    productSlug: { type: String },
+    productTitle: { type: String },
     status: { type: String, enum: ['pending', 'success', 'failed'], default: 'pending' },
 
     // Matchmaking fields

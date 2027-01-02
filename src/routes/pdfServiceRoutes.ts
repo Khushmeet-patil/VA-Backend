@@ -1,12 +1,13 @@
 import express from 'express';
 import { authMiddleware, adminMiddleware } from '../middleware/auth';
-import { createPdfOrder, verifyPdfPayment, getPdfOrders, downloadPdfFile, manualResolvePdfOrder, trackReportsFormOpen, deletePdfOrder, viewReportFromDb } from '../controllers/pdfServiceController';
+import { createPdfOrder, verifyPdfPayment, getPdfOrders, downloadPdfFile, manualResolvePdfOrder, trackReportsFormOpen, deletePdfOrder, viewReportFromDb, getMyReports } from '../controllers/pdfServiceController';
 
 const router = express.Router();
 
 // User routes (Authenticated)
 router.post('/create-order', authMiddleware, createPdfOrder);
 router.post('/verify-payment', authMiddleware, verifyPdfPayment);
+router.get('/my-reports', authMiddleware, getMyReports);
 router.post('/track-open', authMiddleware, trackReportsFormOpen);
 
 // Public route to trigger browser file download via attachment headers

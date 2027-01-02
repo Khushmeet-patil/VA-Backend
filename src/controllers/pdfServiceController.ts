@@ -13,12 +13,55 @@ import {
     sendGemstonePdfEmail,
     generateLifeForecastPdf,
     sendLifeForecastPdfEmail,
-    renderReportHtml
+    renderReportHtml,
+    generateCatalogReportPdf,
+    sendCatalogReportEmail
 } from '../services/pdfService';
+import { getBlueprint } from '../services/reports/blueprints';
+import geoService from '../services/geoService';
+
+/**
+ * Saved profiles often have a place name but no stored coordinates (0/0 or missing). Resolve them
+ * from the place name so a purchase never fails on details the user has already entered.
+ */
+const missingList = (b: any, keys: string[]) =>
+    keys.filter((k) => b[k] === undefined || b[k] === null || b[k] === '' || (typeof b[k] === 'number' && Number.isNaN(b[k]))).join(', ');
+
+const fillCoordinates = async (b: any, keys: { place: string; lat: string; lon: string; tz: string }) => {
+    const missing = (v: any) => v === undefined || v === null || v === '' || Number.isNaN(Number(v)) || Number(v) === 0;
+    if (b[keys.place] && (missing(b[keys.lat]) || missing(b[keys.lon]))) {
+        try {
+            const geo = await geoService.getGeoDetails(String(b[keys.place]));
+            if (geo.status && geo.data && geo.data.length > 0) {
+                const first = geo.data[0];
+                b[keys.lat] = parseFloat(first.latitude);
+                b[keys.lon] = parseFloat(first.longitude);
+                const tz = parseFloat(first.timezone);
+                if (b[keys.tz] === undefined || b[keys.tz] === null || b[keys.tz] === '') b[keys.tz] = Number.isNaN(tz) ? 5.5 : tz;
+            }
+        } catch (e: any) {
+            console.warn('[PDF Service Controller] Geocoding failed:', e?.message);
+        }
+    }
+    if (b[keys.tz] === undefined || b[keys.tz] === null || b[keys.tz] === '' || Number.isNaN(Number(b[keys.tz]))) b[keys.tz] = 5.5;
+};
 import { getSettingValue } from './systemSettingController';
 import mongoose from 'mongoose';
 import axios from 'axios';
 import FeatureUsage from '../models/FeatureUsage';
+import ReportProduct from '../models/ReportProduct';
+
+/**
+ * Which generator fulfils a catalog product. The engine has five report kinds; every catalog
+ * product is served by the closest one (couple → match making, numerology → numerology, etc.).
+ */
+const generatorForProduct = (p: { slug: string; formType: string }): 'kundli' | 'numerology' | 'matchmaking' | 'gemstone' | 'lifeforecast' => {
+    if (p.formType === 'numerology') return 'numerology';
+    if (p.formType === 'couple') return 'matchmaking';
+    if (p.slug === 'gemstone-rudraksha') return 'gemstone';
+    if (['annual-horoscope', 'ninety-day-forecast', 'dasha-timeline', 'sade-sati', 'foreign-travel', 'shubh-muhurat'].includes(p.slug)) return 'lifeforecast';
+    return 'kundli';
+};
 
 // Live/test keys are picked per user (test accounts use Razorpay test mode).
 import { getRazorpay, getRazorpayKeys, getRazorpayModeForUser, verifyRazorpaySignature } from '../utils/razorpayClient';
@@ -36,7 +79,26 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
             return res.status(401).json({ success: false, message: 'Not authenticated' });
         }
 
-        const { reportType = 'kundli', ...body } = req.body;
+        const { reportType: requestedType = 'kundli', productSlug, ...body } = req.body;
+        let reportType = requestedType;
+
+        // Catalog purchase: the product decides the report kind and the price (never the client)
+        let product: any = null;
+        if (productSlug) {
+            product = await ReportProduct.findOne({ slug: String(productSlug).trim().toLowerCase(), isActive: true }).lean();
+            if (!product) {
+                return res.status(404).json({ success: false, message: 'This report is not available.' });
+            }
+            reportType = generatorForProduct(product);
+            if (reportType === 'kundli') body.pdfType = 'pro';
+        }
+
+        // Fill missing coordinates / timezone from the place name (single and couple forms)
+        await fillCoordinates(body, { place: 'place', lat: 'lat', lon: 'lon', tz: 'tzone' });
+        await fillCoordinates(body, { place: 'mPlace', lat: 'mLatitude', lon: 'mLongitude', tz: 'mTimezone' });
+        await fillCoordinates(body, { place: 'fPlace', lat: 'fLatitude', lon: 'fLongitude', tz: 'fTimezone' });
+        if (body.hour === undefined && body.day) { body.hour = 12; }
+        if (body.min === undefined && body.day) { body.min = 0; }
 
         let amount: number;
         let pdfRequest: any;
@@ -105,7 +167,7 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
 
             if (!name || !gender || !day || !month || !year || hour === undefined || min === undefined ||
                 lat === undefined || lon === undefined || tzone === undefined || !place || !email) {
-                return res.status(400).json({ success: false, message: 'All birth details and email are required for Gemstone PDF.' });
+                return res.status(400).json({ success: false, message: `Missing: ${missingList(body, ['name', 'gender', 'day', 'month', 'year', 'hour', 'min', 'lat', 'lon', 'tzone', 'place', 'email']) || 'details'}. Please check the selected profile.` });
             }
 
             const basePrice = await getSettingValue('gemstonePdfPrice', 199);
@@ -139,7 +201,7 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
 
             if (!name || !gender || !day || !month || !year || hour === undefined || min === undefined ||
                 lat === undefined || lon === undefined || tzone === undefined || !place || !email) {
-                return res.status(400).json({ success: false, message: 'All birth details and email are required for Life Forecast PDF.' });
+                return res.status(400).json({ success: false, message: `Missing: ${missingList(body, ['name', 'gender', 'day', 'month', 'year', 'hour', 'min', 'lat', 'lon', 'tzone', 'place', 'email']) || 'details'}. Please check the selected profile.` });
             }
 
             const basePrice = await getSettingValue('lifeforecastPdfPrice', 399);
@@ -173,7 +235,7 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
 
             if (!name || !gender || !day || !month || !year || hour === undefined || min === undefined ||
                 lat === undefined || lon === undefined || tzone === undefined || !place || !pdfType || !email) {
-                return res.status(400).json({ success: false, message: 'All birth details, pdfType, and email are required.' });
+                return res.status(400).json({ success: false, message: `Missing: ${missingList({ ...body, pdfType: body.pdfType }, ['name', 'gender', 'day', 'month', 'year', 'hour', 'min', 'lat', 'lon', 'tzone', 'place', 'pdfType', 'email']) || 'details'}. Please check the selected profile.` });
             }
 
             const rateKey = pdfType === 'pro' ? 'kundliPdfProPrice' : 'kundliPdfBasicPrice';
@@ -203,6 +265,15 @@ export const createPdfOrder = async (req: AuthRequest, res: Response) => {
                 amount,
                 status: 'pending'
             });
+        }
+
+        if (product) {
+            // Catalog price is the final price the user sees (inclusive of tax)
+            amount = product.pricePaise / 100;
+            pdfRequest.amount = amount;
+            pdfRequest.productSlug = product.slug;
+            pdfRequest.productTitle = product.title;
+            await pdfRequest.save();
         }
 
         // Setup Razorpay options
@@ -291,7 +362,7 @@ export const verifyPdfPayment = async (req: AuthRequest, res: Response) => {
             const baseAmount = pdfRequest.amount / (1 + gstRate / 100);
             const gstAmount = pdfRequest.amount - baseAmount;
 
-            const reportLabel = pdfRequest.reportType === 'numerology'
+            const reportLabel = pdfRequest.productTitle ? `${pdfRequest.productTitle} Report` : pdfRequest.reportType === 'numerology'
                 ? 'Numerology Report PDF'
                 : (pdfRequest.reportType === 'matchmaking' ? 'Match Making PDF' : 
                    pdfRequest.reportType === 'gemstone' ? 'Gemstone Report PDF' :
@@ -320,7 +391,9 @@ export const verifyPdfPayment = async (req: AuthRequest, res: Response) => {
 
         let pdfUrl = '';
         try {
-            if (pdfRequest.reportType === 'numerology') {
+            if (pdfRequest.productSlug && getBlueprint(pdfRequest.productSlug)) {
+                pdfUrl = await generateCatalogReportPdf(pdfRequest);
+            } else if (pdfRequest.reportType === 'numerology') {
                 pdfUrl = await generateNumerologyPdf({
                     name: pdfRequest.name!,
                     day: pdfRequest.day!,
@@ -414,7 +487,10 @@ export const verifyPdfPayment = async (req: AuthRequest, res: Response) => {
         await pdfRequest.save();
 
         // Send email asynchronously
-        if (pdfRequest.reportType === 'numerology') {
+        if (pdfRequest.productSlug && getBlueprint(pdfRequest.productSlug)) {
+            sendCatalogReportEmail(pdfRequest.email, pdfUrl, pdfRequest.productTitle || 'Report', pdfRequest.name || pdfRequest.mFirstName || 'Seeker')
+                .catch(err => console.error('[PDF Service Controller] Async Catalog Email Failed:', err.message));
+        } else if (pdfRequest.reportType === 'numerology') {
             sendNumerologyPdfEmail(pdfRequest.email, pdfUrl, pdfRequest.name!)
                 .catch(err => console.error('[PDF Service Controller] Async Numerology Email Failed:', err.message));
         } else if (pdfRequest.reportType === 'matchmaking') {
@@ -505,7 +581,9 @@ export const manualResolvePdfOrder = async (req: Request, res: Response) => {
 
         let pdfUrl = '';
         try {
-            if (pdfRequest.reportType === 'numerology') {
+            if (pdfRequest.productSlug && getBlueprint(pdfRequest.productSlug)) {
+                pdfUrl = await generateCatalogReportPdf(pdfRequest);
+            } else if (pdfRequest.reportType === 'numerology') {
                 pdfUrl = await generateNumerologyPdf({
                     name: pdfRequest.name!,
                     day: pdfRequest.day!,
@@ -599,7 +677,10 @@ export const manualResolvePdfOrder = async (req: Request, res: Response) => {
         await pdfRequest.save();
 
         // Send email asynchronously
-        if (pdfRequest.reportType === 'numerology') {
+        if (pdfRequest.productSlug && getBlueprint(pdfRequest.productSlug)) {
+            sendCatalogReportEmail(pdfRequest.email, pdfUrl, pdfRequest.productTitle || 'Report', pdfRequest.name || pdfRequest.mFirstName || 'Seeker')
+                .catch(err => console.error('[PDF Service Controller] Async Catalog Email Failed:', err.message));
+        } else if (pdfRequest.reportType === 'numerology') {
             sendNumerologyPdfEmail(pdfRequest.email, pdfUrl, pdfRequest.name!)
                 .catch(err => console.error('[PDF Service Controller] Async Numerology Email Failed:', err.message));
         } else if (pdfRequest.reportType === 'matchmaking') {
@@ -702,11 +783,17 @@ export const viewReportFromDb = async (req: Request, res: Response) => {
             return res.status(404).send('Report not found or still being generated.');
         }
 
-        const html = renderReportHtml(doc.reportContent, {
-            title: doc.reportContent.title,
-            name: doc.name,
-            language: doc.language,
-        });
+        const isRich = typeof (doc.reportContent as any).html === 'string';
+        const html = isRich
+            ? ((doc.reportContent as any).html as string).replace(
+                '<!--ACTIONS-->',
+                req.query.format === 'pdf' ? '' : '<a class="dl" href="?format=pdf">Download PDF</a>'
+            )
+            : renderReportHtml(doc.reportContent, {
+                title: doc.reportContent.title,
+                name: doc.name,
+                language: doc.language,
+            });
 
         if (req.query.format === 'pdf') {
             const puppeteer = await import('puppeteer');
@@ -717,7 +804,7 @@ export const viewReportFromDb = async (req: Request, res: Response) => {
             try {
                 const page = await browser.newPage();
                 await page.setContent(html, { waitUntil: 'networkidle0' });
-                const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true });
+                const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
                 res.setHeader('Content-Type', 'application/pdf');
                 res.setHeader('Content-Disposition', `attachment; filename="vedicastro-${doc.reportType || 'report'}.pdf"`);
                 return res.send(pdfBuffer);
@@ -734,3 +821,20 @@ export const viewReportFromDb = async (req: Request, res: Response) => {
     }
 };
 
+
+
+// User's own purchased reports (most recent first) so a PDF can be re-opened any time
+export const getMyReports = async (req: AuthRequest, res: Response) => {
+    try {
+        const userId = req.userId;
+        if (!userId) return res.status(401).json({ success: false, message: 'Not authenticated' });
+        const items = await KundliPdfRequest.find({ user: userId, status: 'success', pdfUrl: { $exists: true, $ne: '' } })
+            .select('productSlug productTitle reportType name pdfUrl createdAt amount')
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .lean();
+        return res.json({ success: true, data: items });
+    } catch (error: any) {
+        return res.status(500).json({ success: false, message: 'Failed to load reports', error: error.message });
+    }
+};

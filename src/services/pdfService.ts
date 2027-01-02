@@ -9,6 +9,7 @@ import {
     computePlanets,
 } from './vedicMathEngine';
 import { generateStructuredPdfReportAI } from './geminiAstroPrompts';
+import { generateCatalogReport } from './reports/generator';
 
 dotenv.config();
 
@@ -132,9 +133,9 @@ const storeReportTextAndBuildUrl = async (
     );
 
     if (doc?._id) {
-        return `${getApiBaseUrl()}/api/pdf/view/${doc._id.toString()}`;
+        return `${getApiBaseUrl()}/api/pdf-service/view/${doc._id.toString()}`;
     }
-    return `${getApiBaseUrl()}/api/pdf/view/pending`;
+    return `${getApiBaseUrl()}/api/pdf-service/view/pending`;
 };
 
 /**
@@ -404,3 +405,29 @@ export default {
     sendPersonalizedHoroscopeEmail,
     renderReportHtml,
 };
+
+
+/**
+ * Catalog product report: generates the full personalised report for the product's blueprint,
+ * stores the rendered HTML on the order and returns its view/download URL.
+ */
+export const generateCatalogReportPdf = async (order: any): Promise<string> => {
+    const plain = typeof order.toObject === 'function' ? order.toObject() : order;
+    const result = await generateCatalogReport({ ...plain, productSlug: plain.productSlug, language: plain.language || 'en' });
+    await KundliPdfRequest.findByIdAndUpdate(order._id, {
+        $set: {
+            reportContent: {
+                version: 2,
+                title: result.title,
+                subtitle: result.subtitle,
+                summary: result.summary,
+                sections: result.sections,
+                html: result.html,
+            },
+        },
+    });
+    return `${getApiBaseUrl()}/api/pdf-service/view/${order._id.toString()}`;
+};
+
+export const sendCatalogReportEmail = async (toEmail: string, pdfUrl: string, title: string, userName: string) =>
+    sendReportEmail(toEmail, pdfUrl, `Your ${title}`, `Your ${title} is Ready!`, `Dear <strong>${userName}</strong>,`);
