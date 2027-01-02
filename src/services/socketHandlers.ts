@@ -239,9 +239,13 @@ export function initializeSocketHandlers(io: SocketIOServer): void {
             type?: 'text' | 'image' | 'file' | 'profile_data';
             fileData?: { url: string; name?: string; size?: number };
             replyToId?: string;
-        }, callback?: (res: { success: boolean; messageId?: string; timestamp?: string; error?: string }) => void) => {
+            clientMsgId?: string;
+        }, callback?: (res: { success: boolean; messageId?: string; timestamp?: string; error?: string; duplicate?: boolean }) => void) => {
             try {
                 const { sessionId, text, type = 'text', fileData, replyToId } = data;
+                const clientMsgId = typeof data.clientMsgId === 'string' && data.clientMsgId.length > 0 && data.clientMsgId.length <= 64
+                    ? data.clientMsgId
+                    : undefined;
 
                 console.log('[Socket] send_message received:', { sessionId, type, hasFileData: !!fileData, from: userType });
 
@@ -277,11 +281,23 @@ export function initializeSocketHandlers(io: SocketIOServer): void {
                     return;
                 }
 
+                // Idempotency: a retry of a message we already stored (lost ACK, flaky network,
+                // offline-queue flush) must return the original instead of creating a duplicate.
+                if (clientMsgId) {
+                    const already = await chatService.findByClientMsgId(sessionId, userId, clientMsgId);
+                    if (already) {
+                        if (typeof callback === 'function') {
+                            callback({ success: true, messageId: already._id.toString(), timestamp: already.timestamp.toISOString(), duplicate: true });
+                        }
+                        return;
+                    }
+                }
+
                 // Save message with a timeout guard. Retries once on DB_TIMEOUT before failing.
                 let savedMsg: any;
                 try {
                     savedMsg = await Promise.race([
-                        chatService.saveMessage(sessionId, userId, userType, text, type, fileData, replyToId),
+                        chatService.saveMessage(sessionId, userId, userType, text, type, fileData, replyToId, clientMsgId),
                         new Promise<never>((_, reject) =>
                             setTimeout(() => reject(new Error('DB_TIMEOUT')), 8000)
                         )
@@ -291,11 +307,21 @@ export function initializeSocketHandlers(io: SocketIOServer): void {
                         console.warn('[Socket] DB_TIMEOUT on first attempt — retrying in 500ms...');
                         await new Promise(r => setTimeout(r, 500));
                         savedMsg = await Promise.race([
-                            chatService.saveMessage(sessionId, userId, userType, text, type, fileData, replyToId),
+                            chatService.saveMessage(sessionId, userId, userType, text, type, fileData, replyToId, clientMsgId),
                             new Promise<never>((_, reject) =>
                                 setTimeout(() => reject(new Error('DB_TIMEOUT')), 10000)
                             )
                         ]);
+                    } else if (firstErr?.code === 11000 && clientMsgId) {
+                        // Concurrent retry won the race — return the stored copy
+                        savedMsg = await chatService.findByClientMsgId(sessionId, userId, clientMsgId);
+                        if (savedMsg) {
+                            if (typeof callback === 'function') {
+                                callback({ success: true, messageId: savedMsg._id.toString(), timestamp: savedMsg.timestamp.toISOString(), duplicate: true });
+                            }
+                            return;
+                        }
+                        throw firstErr;
                     } else {
                         throw firstErr;
                     }
@@ -327,6 +353,7 @@ export function initializeSocketHandlers(io: SocketIOServer): void {
                     fileName: savedMsg.fileName,
                     fileSize: savedMsg.fileSize,
                     replyTo, // Include fully populated reply object
+                    clientMsgId, // lets the sender match its optimistic bubble exactly
                     timestamp: savedMsg.timestamp.toISOString(),
                     status: 'sent'
                 };

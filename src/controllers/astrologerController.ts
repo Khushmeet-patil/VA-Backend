@@ -175,7 +175,7 @@ export const getApprovedAstrologers = async (req: Request, res: Response) => {
         // Extract search, specialty, and sortBy from query
         const { search, specialty, sortBy, excludeIds } = req.query;
         const page = Math.max(1, parseInt(req.query.page as string) || 1);
-        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 10));
+        const limit = Math.min(200, Math.max(1, parseInt(req.query.limit as string) || 10));
         const skip = (page - 1) * limit;
 
         // Safe Redis cache for deterministic public list queries (skip for random/personalized free-chat)
@@ -339,20 +339,23 @@ export const getApprovedAstrologers = async (req: Request, res: Response) => {
             astrologers = await Astrologer.aggregate(pipeline);
         } else {
             // Determine sort order
+            // Online astrologers always come first (the app lists online ones), then the chosen key.
+            // Previously the chosen key came first, so with a page limit the cheapest/most rated
+            // OFFLINE astrologers filled the page and the online-only list ended up empty.
             let sort: any = { isOnline: -1, rating: -1 };
             if (sortBy) {
                 switch (sortBy) {
                     case 'rating':
-                        sort = { rating: -1, isOnline: -1 };
+                        sort = { isOnline: -1, rating: -1 };
                         break;
                     case 'experience':
-                        sort = { experience: -1, isOnline: -1 };
+                        sort = { isOnline: -1, experience: -1 };
                         break;
                     case 'price_low':
-                        sort = { pricePerMin: 1, isOnline: -1 };
+                        sort = { isOnline: -1, pricePerMin: 1 };
                         break;
                     case 'price_high':
-                        sort = { pricePerMin: -1, isOnline: -1 };
+                        sort = { isOnline: -1, pricePerMin: -1 };
                         break;
                 }
             }

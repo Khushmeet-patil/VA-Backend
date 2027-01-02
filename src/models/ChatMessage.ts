@@ -16,6 +16,8 @@ export interface IChatMessage extends Document {
     fileSize?: number;
     status: 'pending' | 'sent' | 'delivered' | 'read';
     replyToId?: mongoose.Types.ObjectId;
+    /** Client-generated idempotency key: a retried send can never create a second message */
+    clientMsgId?: string;
     timestamp: Date;
     createdAt: Date;
 }
@@ -57,11 +59,19 @@ const ChatMessageSchema: Schema = new Schema({
         type: Schema.Types.ObjectId,
         ref: 'ChatMessage'
     },
+    clientMsgId: { type: String },
     timestamp: {
         type: Date,
         default: Date.now
     }
 }, { timestamps: true });
+
+// Idempotency: the same client message id from the same sender in a session is stored once.
+// Partial index so historic messages (no clientMsgId) are unaffected.
+ChatMessageSchema.index(
+    { sessionId: 1, senderId: 1, clientMsgId: 1 },
+    { unique: true, partialFilterExpression: { clientMsgId: { $type: 'string' } } }
+);
 
 // Index for fetching chat history efficiently
 ChatMessageSchema.index({ sessionId: 1, timestamp: 1 });

@@ -1747,7 +1747,8 @@ class ChatService {
         text: string,
         type: 'text' | 'image' | 'file' | 'profile_data' = 'text',
         fileData?: { url: string; name?: string; size?: number },
-        replyToId?: string
+        replyToId?: string,
+        clientMsgId?: string
     ): Promise<any> {
         // MASK MOBILE NUMBERS in chat text to prevent direct contact
         let filteredText = text;
@@ -1768,9 +1769,18 @@ class ChatService {
             fileSize: fileData?.size,
             replyToId: replyToId ? new mongoose.Types.ObjectId(replyToId) : undefined,
             timestamp: new Date(),
-            status: 'sent'
+            status: 'sent',
+            clientMsgId: clientMsgId || undefined
         });
         return await message.save();
+    }
+
+    /**
+     * Idempotency lookup: returns the message already stored for this sender's client id, if any.
+     */
+    async findByClientMsgId(sessionId: string, senderId: string, clientMsgId: string): Promise<any | null> {
+        if (!clientMsgId) return null;
+        return ChatMessage.findOne({ sessionId, senderId, clientMsgId });
     }
 
     /**
